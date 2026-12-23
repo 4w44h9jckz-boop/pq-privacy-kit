@@ -4,8 +4,9 @@
 > never opened as a pull request.** Code, profiles and vectors land on feature branches off
 > `main`.
 
-Status: **draft v1, 2026-12-23.** v1 adds a post-quantum pool shaped like Railgun to the first
-release (Section 5) and records the owner's answers up to round 3 (Section 11). What is still open
+Status: **draft v2, 2026-12-23.** v2 separates who may spend from the pool's circuit, after the
+ethresear.ch post on private account abstraction (Section 5.1). v1 added a post-quantum pool shaped
+like Railgun. The owner's answers up to round 3 are in Section 11. What is still open
 is in Section 10, each item with a default. No kit code exists yet. `spikes/` on this branch holds
 the feasibility check behind Section 5.
 
@@ -26,7 +27,8 @@ private notes, transfers to others, shield and unshield, with a new circuit that
 
 **The pool's circuit is feasible.** A transfer with 2 inputs and 2 outputs was proved and checked by
 leanPCS's contract on an EVM: 3.1 s to prove on 4 vCPUs, a 386-byte proof frame and 29,704 gas for
-the proof part (*checked here*, Section 5). leanPCS is unreviewed and needs protocol changes that are
+the proof part (*checked here*, Section 5). A second proof of 0.23 s and the same gas shows who may
+spend, so the device that proves the transfer does not need the spending key (Section 5.1). leanPCS is unreviewed and needs protocol changes that are
 not live, so v0.1 runs on a local chain.
 
 **State.** Phase 0 is done: this repository is now in git's SHA-1 format (Section 9). Phase 1 is next.
@@ -40,6 +42,7 @@ not live, so v0.1 runs on a local chain.
 | scheme666 | `pq-stealth-scheme666-public`, work branch at `9c794f9`, plan at `6c9643b` | post-quantum spending: Row M (claim, then migrate) and Row Z (zero-knowledge claim), the leanVM and leanPCS claims. Crate `spending` |
 | leanPCS | `leanEthereum/leanPCS`, branch `zk-with-basic-WHIR` at `e4725d8` | the proof system for Row Z and the pool: a zero-knowledge prover and an EVM verifier contract. MIT or Apache-2.0. Its README warns that it is unreviewed |
 | kem-agi | `kem-agi-4-privacy`, work branch at `1f2091e`, plan at `8140129` | KEM suites and agility, the delivery descriptor, `kem-ct`, proved Wasm modules, the wallet, the Railgun KEM swap, the checklist kit |
+| private AA | the ethresear.ch post [Private account abstraction](https://ethresear.ch/t/private-account-abstraction/26517) (2026-12-22) and its draft ERC, Private Policy Keystore ([ERCs#2413](https://github.com/ethereum/ERCs/pull/2413) at `b17f7a0`) | one spending policy for all of a user's accounts and notes, read in zero knowledge. A draft, one day old when read |
 
 The request named `pq-stealth-scheme6-public`, which was not found. The owner confirmed that
 scheme666 is the one meant (D9).
@@ -52,19 +55,21 @@ figure is quoted from the named repository and was not re-run.
 | module | question it answers | exists today | missing |
 |---|---|---|---|
 | **viewing** | how does a receiver learn that a payment is theirs? | ERC-8441 (scheme3); channels and blobs (scheme5); agile suites, note encryption (kem-agi) | one interface over all of them |
-| **spending** | what authorizes moving the funds, and how does it become post-quantum? | rows `0x01`, `0x02` (kem-agi); Row M `0x03`, Row Z `0xf4` (scheme666) | real leanSPHINCS (SLH-DSA stands in); a pool's spend key |
+| **spending** | what does a sender pay, so that only the receiver can move it? | rows `0x01`, `0x02` (kem-agi); Row M `0x03`, Row Z `0xf4` (scheme666) | real leanSPHINCS (SLH-DSA stands in); a pool's note |
+| **authority** | who may spend, and how is that shown without linking accounts? | one secret: Row Z's claim on leanPCS. A shared policy: the draft of private AA, with no program yet | one interface over both (Section 5.1) |
 | **membership and nullifiers** | is this note in the set, and unspent? | leanPCS's Merkle membership example; the spike in `spikes/pool-circuit` | the whole module: circuit, tree and nullifier contracts |
 | **proof** | which statement is proved, by which system? | Row Z on leanPCS (zero knowledge, circuit tested) and on leanVM (proved sound, not zero knowledge) | the pool statement as a specification; a prover interface |
 | **aggregation** | how do signatures and proofs reach the chain, and at what cost? | leanPCS proof frame on revm; EIP-8288 cost estimates (scheme666) | an interface; gas on a chain with frame transactions |
 | **keys** | how are keys derived, delegated, rotated, recovered and erased? | separate pieces in every repository | one key tree and one set of delegation rules |
-| **policy** | what does a wallet refuse, and when does it switch? | deny lists, canaries, pause rule (kem-agi); wallet rules (scheme666) | one place that holds both |
+| **guard** (was "policy") | what does a wallet refuse, and when does it switch? | deny lists, canaries, pause rule (kem-agi); wallet rules (scheme666) | one place that holds both |
 
 ### Which protocol needs what
 
 | module | stealth address | Railgun-like pool (v0.1) | Privacy Pools | Tornado-style |
 |---|---|---|---|---|
 | viewing | yes | yes, in the note memo | yes, for transfers to others | no: the depositor keeps the note. Optional for a note backup |
-| spending | an ordinary account | a secret checked in the circuit | a secret checked in the circuit | a secret checked in the circuit |
+| spending | an ordinary account | a note | a note | a note |
+| authority | Row Z, or a shared policy | yes, in a proof of its own | yes | yes |
 | membership and nullifiers | no | yes | yes, plus the association set | yes |
 | proof | Row Z only | yes | yes | yes |
 | aggregation | signatures and claims | proofs | proofs | proofs |
@@ -168,7 +173,7 @@ signature. So the kit writes its own circuit and contracts, and keeps Railgun's 
 | part | Railgun today | the kit's pool |
 |---|---|---|
 | note | `Poseidon(npk, token, value)`, `npk = Poseidon(mpk, random)` | the same structure with keccak256 |
-| spend authority | EdDSA on BabyJubJub, checked in the circuit | knowledge of a secret `msk` behind a hash, bound to the transaction |
+| spend authority | EdDSA on BabyJubJub, checked in the circuit | a 32-byte authority `A` in the note. A second proof shows that `A` approved the transaction (Section 5.1) |
 | nullifier | `Poseidon(nullifyingKey, leafIndex)` | the same with keccak256 |
 | membership | binary tree, depth 16 | **4-ary tree** |
 | balance | sum of inputs equals sum of outputs, one token | the same |
@@ -201,8 +206,64 @@ leanPCS's own warnings apply. No pool contract exists. leanPCS's proofs only cou
 aggregates their openings, which EIP-8288 only proposes.
 
 **What the contract has to check**, because the circuit does not: each root is a known root, each
-nullifier is new, no nullifier repeats inside one transfer, and the digest is rebuilt with a zero
-balance word.
+nullifier is new, no nullifier repeats inside one transfer, the digest is rebuilt with a zero
+balance word, and both proofs carry the same `auth` and the same transaction.
+
+### 5.1 Who may spend: an authority apart from the circuit
+
+The post on private account abstraction lets one policy (a key, a multisig, a recovery rule) control
+all of a user's accounts and notes. An account holds only a salted commitment to where the policy
+is stored. The user proves in zero knowledge that the policy in force approved the transaction, and
+replacing a lost key is one operation for everything.
+
+That fits this pool with one change. The note commits to an opaque 32-byte authority `A` instead of
+a hash of a spend secret:
+
+```
+mpk  = keccak256(label ‖ A ‖ nk)          published by the receiver; hides A
+npk  = keccak256(label ‖ mpk ‖ random)    in the note, as before
+auth = keccak256(salt ‖ A)                public, with a fresh salt for every spend
+```
+
+- **The pool's proof** shows the notes, the balance and that every input belongs to the `A` behind
+  `auth`. It never learns how `A` is satisfied.
+- **The authority's proof** shows that `A` approved this transaction. In v0.1, `A` is a hash of one
+  secret, as in Row Z. Later it is the key of a policy in the keystore.
+- The contract accepts the two only with the same `auth` and the same transaction.
+
+*Checked here* (`spikes/pool-circuit`, `run-split-2026-12-23.txt`), 2 inputs, 2 outputs:
+
+| | one proof (v1) | pool's proof | authority's proof, one secret |
+|---|---|---|---|
+| Keccak permutations, 2^16 leaves | 28 | 28 | 2 |
+| rows, 2^16 and 2^20 leaves | 3,253,906 and 3,725,914 | 3,254,905 and 3,726,913 | 226,520 |
+| proving time, 4 vCPUs | 3.07 to 3.09 s | 3.08 to 3.12 s | 0.23 s |
+| frame and gas | 386 bytes, 29,704 | 386 bytes, 29,704 | 386 bytes, 29,704 |
+
+Refused: another owner's secret, and another authority named for the same notes.
+
+**What it gives.** The device that proves the transfer needs `A` and `nk`, not the spending secret.
+So Railgun's split between signing and proving comes back, which D12 had given up. Multisig,
+recovery and key changes can be added later without a new pool circuit or new notes. The same `A`
+can also control stealth accounts, since `keccak256(salt ‖ A)` with `salt` from the payment's secret
+has the same shape as Row Z's `acct_commit`.
+
+**What it does not give yet.** The policy form cannot run today. It needs the policy store, a
+published leanVM program, recent state roots (EIP-8272) and leanVM proofs that are zero knowledge,
+which they are not (scheme666, `docs/row-z.md`). A branch of Ethereum's state tree takes too many
+hashes for the kit's own circuit (*estimate:* 35 to 40 permutations for the account's part alone,
+against a limit of about 35), so the kit waits for the leanVM program instead of writing one.
+
+**Three points for the draft's authors.** They come from reading the draft at `b17f7a0`:
+
+1. For a note, `sender_commitment` (a hash of the note's hash) and `sender_policy_hash` are public.
+   Note commitments are public too, so anyone could tell which note is being spent. A fresh salted
+   commitment for every spend, tied to the note inside the pool's own proof, avoids this.
+2. The draft derives every salt from the owner's `secret`. When someone else creates the account or
+   the note, the salt has to come from the payment's shared secret.
+3. If a receiver publishes `A` so that others can pay it, everyone sees when its policy changes, and
+   the escape hatch links the account to that receiver. The pool avoids both by publishing `mpk`.
+   Stealth addresses need the registry's commitment form, or one more hash in the draft.
 
 ## 6. Key management
 
@@ -215,7 +276,9 @@ One key tree, with the existing derivations as leaves. No existing address or ve
 | one channel from counter `j` | a scanning service, by choice | see that channel from `j` on, nothing before |
 | spending root (secp256k1) | the owner | sign the single classical claim |
 | `pq_master` | the owner, **never delegated** | derive every per-account post-quantum key |
-| `msk` (Row Z, pool) | the owner, **never delegated**, one per use | claim Row Z accounts; spend pool notes |
+| `msk`, an authority of one secret (Row Z, pool) | the owner, **never delegated**, one per use | claim Row Z accounts; approve pool spends |
+| the authority `A` with the nullifying key (pool) | the owner; the device that proves transfers | prove a transfer that the authority still has to approve; see which notes are spent |
+| `secret` and the policy's keys (private AA, later) | the owner. `secret` can never be revoked, the keys can | `secret`: see the policy and the accounts derived from it. The keys: spend |
 | nullifying key (pool) | the owner; whoever holds a full viewing key | see which of the owner's notes are spent, not spend them |
 | registry authorization | the owner | change the published keys. A quantum computer can forge it while it is ECDSA, so it is the first key to rotate |
 
@@ -276,7 +339,7 @@ Each vendored tree keeps its own `vectors/` directory, because scheme3 and schem
 | 2 | vendoring | `tools/vendor.py`, lock file, first patch, CI | the 190 tests pass from vendored copies, and an edited vendored file fails CI | a source cannot be composed without editing it by hand |
 | 3 | keys | the key tree, label registry, capability types | every vendored vector still passes through the tree | an existing derivation cannot be a leaf of one tree |
 | 4 | stealth address, end to end | pay, pay again (channel memo), scan, claim (Row M), sweep, through the kit's interface only. On ERC-8441 first, then on the agile suites | the run passes on a chain with frame transactions | the example calls a vendored crate directly |
-| 5 | the pool's circuit | the statement as a specification, vectors from an independent generator, the circuit, a prover crate | every vector passes, and a planted fault in each constraint is caught | a 2-in-2-out transfer needs more than 2^22 rows |
+| 5 | the pool's circuit | the two statements of Section 5.1 as a specification, vectors from an independent generator, the circuits, a prover crate | every vector passes, and a planted fault in each constraint is caught | a 2-in-2-out transfer needs more than 2^22 rows |
 | 6 | the pool, end to end | contracts for the tree, nullifiers, shield, transfer and unshield; notes delivered in the KEM envelope | Alice shields to Bob, Bob transfers to Carol, Carol unshields, on a local chain, and each contract check of Section 5 has a refusal test | a flow needs a classical key to keep funds or privacy safe |
 | 7 | aggregation and accounts | the `Carrier` forms; Row Z's claim as a proof frame; pinned bytecode and gas records | gas is reproduced by one `--check` command | the same authorization cannot move between carriers unchanged |
 | 8 | TypeScript + Wasm | the package, using kem-agi's proved KEM modules where they exist | all vectors pass in Node and in a browser, and it drives both examples | a KEM call reaches code other than the named module |
@@ -292,7 +355,9 @@ them. Proving in a browser is not part of phase 8: whether leanPCS's prover runs
 1. **Tornado-style**: the pool's circuit without values, transfers or note delivery.
 2. **Privacy Pools**: the pool plus a second membership proof for the association set. At 2^22 rows
    that proof competes with the note's own path for space.
-3. **Railgun itself**: offering the circuit and the KEM envelope upstream, which is Railgun's
+3. **The policy authority** of Section 5.1, as soon as the keystore's program is published and its
+   proofs are zero knowledge. It replaces the authority's proof only.
+4. **Railgun itself**: offering the circuit and the KEM envelope upstream, which is Railgun's
    decision. kem-agi's KEM swap on Railgun's real contracts stays as a regression test.
 
 ### Risks
@@ -301,6 +366,7 @@ them. Proving in a browser is not part of phase 8: whether leanPCS's prover runs
 |---|---|---|
 | the base layer is a set of drafts (EIP-8141, EIP-8288, leanPCS) | phases 4 to 7 are rebuilt when an encoding changes | keep each draft behind one adapter; pin the draft's date in every record |
 | leanPCS is one unreviewed project, and the pool's soundness rests on it | a flaw lets anyone forge a withdrawal and drain the pool | keep `ProofSystem` replaceable; no real funds before an outside review of leanPCS, the circuit and the contracts |
+| the policy keystore is a day-old draft | its commitment format changes, and an authority made for v0.1 does not carry over | the pool treats `A` as opaque; no v0.1 note is promised to survive |
 | the 2^22 row limit | larger trees or more inputs do not fit | 4-ary tree and several trees, as Railgun does; ask leanPCS about 2^23 |
 | kem-agi's wallet cannot be vendored as it stands: one crate mixes the protocol with chain code, demos and a C build | the agile suites arrive late | start phase 4 on ERC-8441; ask kem-agi for a small `suites` library (D7) |
 | copies of one crate drift, as scheme5's `kem` already has (its `core` differs only in comments) | two behaviours under one name | the lock file, and rule 3 |
@@ -339,6 +405,13 @@ Q2 (D8), Q3 (D10), Q4 (D11), Q7 (D9), Q11 (D12).
   already ran in a fork of `kohaku-rs`.
 - **Q12. Which pool size?** *Default:* 2 inputs, 2 outputs, 4-ary trees of 2^20 leaves, and a new
   tree when one is full.
+- **Q14. Does the pool use a separate authority (Section 5.1)?** It costs one more proof (0.23 s and
+  29,704 gas). It brings back signing apart from proving, and prepares multisig, recovery and key
+  changes. *Default:* yes.
+- **Q15. Who pays the gas of a private transfer?** The account that sends it is public, so paying
+  from one's own account links it. Railgun pays a broadcaster from an extra output. *Default:* the
+  local chain of v0.1 uses a throwaway account, and phase 5 also sizes 2 inputs with 3 outputs
+  (3,957,067 rows at 2^20 leaves, which fits).
 - **Q13. Which form of the agile-suites registry entry?** kem-agi measured 9,996,612 gas for a full
   2,825-byte entry against 129,593 for a 31-byte commitment, both on its local chain. With the
   commitment, the sender has to get the key list from somewhere else, and asking for it can reveal
@@ -383,5 +456,6 @@ Round 3 (2026-12-23, repository owner):
 
 - **D12. The device that proves may hold the pool's spend secret** (Q11). In Railgun a hardware
   wallet signs and another device proves. With a hash-based secret, whoever proves can spend, so v0.1
-  gives up that split and says so in the pool's profile and guide. Phase 5 still sizes the
-  alternative, a hash-based signature checked inside the circuit.
+  gives up that split and says so in the pool's profile and guide. *Later the same day:* Section 5.1
+  gets the split back without a signature inside the circuit. The permission stands, but the design
+  no longer needs it if Q14 is accepted.

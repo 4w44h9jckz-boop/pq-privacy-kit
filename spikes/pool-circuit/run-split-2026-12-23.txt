@@ -1,0 +1,17 @@
+# cargo run --release -- split, 2026-12-23, 4 vCPUs, leanPCS e4725d8
+split: in out arity levels perms rows fits2^22
+2 2 4 8 28 3254905 true
+2 2 4 10 32 3726913 true
+2 3 4 10 34 3957067 true
+authority: rows 226520, smallest supported size 2^18
+pool digest equals the contract's: true
+both proofs show the same auth: true
+another owner's secret refused: true
+another authority for the same notes refused: true
+the thief's own notes under the thief's authority accepted: true
+pool 2^22 run 0: prove 3.10s verified true evm true frame 386B gas 29704 | other tx refused true
+pool 2^22 run 1: prove 3.12s verified true evm true frame 386B gas 29704 | other tx refused true
+pool 2^22 run 2: prove 3.08s verified true evm true frame 386B gas 29704 | other tx refused true
+authority 2^18 run 0: prove 0.23s verified true evm true frame 386B gas 29704 | other tx refused true
+authority 2^18 run 1: prove 0.23s verified true evm true frame 386B gas 29704 | other tx refused true
+authority 2^18 run 2: prove 0.23s verified true evm true frame 386B gas 29704 | other tx refused true

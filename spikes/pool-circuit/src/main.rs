@@ -6,6 +6,10 @@
 //! that does not balance has no accepted proof.
 //!
 //! `cargo run --release` counts rows for several shapes. `cargo run --release -- prove` also proves one.
+//!
+//! `cargo run --release -- split` tries the form of PLAN.md Section 5.1. The note commits to an opaque
+//! 32-byte authority `A` instead of a hash of a spend secret, the pool's circuit publishes
+//! `auth = keccak256(salt, A)` with a fresh salt, and a second, small proof shows who may spend for `auth`.
 use evm_link::{frame::proof_frame_gas, machine::Chain};
 use pcs_claim::lean_pcs::block_proves;
 use quotient::circuit::{Builder, Circuit, Src, public_words};
@@ -120,15 +124,29 @@ impl C {
     }
 }
 const L_: [&str; 5] = ["pool/spend", "pool/mpk", "pool/npk", "pool/note", "pool/null"];
-fn build(n: usize, m: usize, ar: usize, depth: usize, log: Option<usize>) -> (usize, usize, Option<Circuit>, W) {
+fn build(
+    split: bool,
+    n: usize,
+    m: usize,
+    ar: usize,
+    depth: usize,
+    log: Option<usize>,
+) -> (usize, usize, Option<Circuit>, W) {
     let mut c = C {
         b: Builder::new(),
         perms: 0,
     };
     let l: Vec<W> = L_.iter().map(|s| cst(&lab(s))).collect();
     let (msk, nk, token, bound) = (c.inp(256), c.inp(256), c.inp(256), c.inp(256));
-    let spk = c.keccak(&[&l[0], &msk]);
-    let mpk = c.keccak(&[&l[1], &spk, &nk]);
+    // Split: the first input is the authority itself, and its salted form is public.
+    let (owner, auth) = if split {
+        let salt = c.inp(256);
+        let auth = c.keccak(&[&salt, &msk]);
+        (msk, auth)
+    } else {
+        (c.keccak(&[&l[0], &msk]), vec![])
+    };
+    let mpk = c.keccak(&[&l[1], &owner, &nk]);
     let pad = |v: &W, k: usize| {
         let mut v = v.clone();
         v.resize(k, Src::Zero);
@@ -163,27 +181,42 @@ fn build(n: usize, m: usize, ar: usize, depth: usize, log: Option<usize>) -> (us
         so = c.add(&so, &pad(&v, 136));
     }
     let diff: W = si.iter().zip(&so).map(|(&a, &b)| c.b.xor(a, b)).collect();
-    let all: W = [roots.concat(), nulls.concat(), outs.concat(), pad(&diff, 256)].concat();
+    let all: W = [auth, roots.concat(), nulls.concat(), outs.concat(), pad(&diff, 256)].concat();
     let y = c.keccak(&[&all]);
     let (rows, perms) = (c.b.len(), c.perms);
     let circ = log.map(|g| c.b.finish(g, &public_words(&y, &bound)));
     (rows, perms, circ, y)
 }
-/// A witness and the digest the pool contract would compute (difference word zero).
-fn witness(n: usize, m: usize, ar: usize, depth: usize, cheat: bool) -> (Vec<bool>, H, H) {
+fn digest(all: &[H]) -> H {
+    k(&all.iter().map(|x| &x[..]).collect::<Vec<_>>())
+}
+/// A witness, the digest the pool contract would compute (difference word zero), the transaction's binding, and
+/// the words that digest is over.
+fn witness(
+    split: Option<(H, H)>,
+    n: usize,
+    m: usize,
+    ar: usize,
+    depth: usize,
+    cheat: bool,
+) -> (Vec<bool>, H, H, Vec<H>) {
     let f = |t: &str, i: usize| k(&[t.as_bytes(), &[i as u8], &(depth as u64).to_be_bytes()]);
     let (msk, nk, bound) = (f("msk", 0), f("nk", 0), f("bound", 0));
     let mut token = [0; 32];
     token[..20].copy_from_slice(&f("t", 0)[..20]);
     let l: Vec<H> = L_.iter().map(|s| lab(s)).collect();
-    let spk = k(&[&l[0], &msk]);
-    let mpk = k(&[&l[1], &spk, &nk]);
+    let owner = split.map_or(k(&[&l[0], &msk]), |(a, _)| a);
+    let mpk = k(&[&l[1], &owner, &nk]);
     let word = |v: u128| {
         let mut o = [0u8; 32];
         o[..16].copy_from_slice(&v.to_le_bytes());
         o
     };
-    let mut w = [bits(&msk), bits(&nk), bits(&token), bits(&bound)].concat();
+    let first = split.map_or(msk, |(a, _)| a);
+    let mut w = [bits(&first), bits(&nk), bits(&token), bits(&bound)].concat();
+    if let Some((_, salt)) = split {
+        w.extend(bits(&salt));
+    }
     let leafs: Vec<(H, u128, H)> = (0..n)
         .map(|i| {
             let v = 1000u128 << (100 + i);
@@ -245,11 +278,26 @@ fn witness(n: usize, m: usize, ar: usize, depth: usize, cheat: bool) -> (Vec<boo
         w.extend(bits(&v.to_le_bytes()));
         outs.push(k(&[&l[3], &npk, &token, &word(v)]));
     }
-    let mut all: Vec<H> = vec![root; n];
+    let mut all: Vec<H> = split.iter().map(|(a, salt)| k(&[salt, a])).collect();
+    all.extend(vec![root; n]);
     all.extend(nul);
     all.extend(outs);
     all.push([0; 32]);
-    (w, k(&all.iter().map(|x| &x[..]).collect::<Vec<_>>()), bound)
+    (w, digest(&all), bound, all)
+}
+/// The second proof of the split form, for an authority that is one secret: `A = keccak256(label, msk)` and
+/// `auth = keccak256(salt, A)`. This is the shape of scheme666's Row Z claim. A policy would replace it.
+fn build_authority(log: Option<usize>) -> (usize, Option<Circuit>, W) {
+    let mut c = C {
+        b: Builder::new(),
+        perms: 0,
+    };
+    let (msk, salt, bound) = (c.inp(256), c.inp(256), c.inp(256));
+    let a = c.keccak(&[&cst(&lab(L_[0])), &msk]);
+    let auth = c.keccak(&[&salt, &a]);
+    let rows = c.b.len();
+    let circ = log.map(|g| c.b.finish(g, &public_words(&auth, &bound)));
+    (rows, circ, auth)
 }
 fn read(v: &[u8], w: &[Src]) -> H {
     let mut o = [0; 32];
@@ -260,7 +308,104 @@ fn read(v: &[u8], w: &[Src]) -> H {
     }
     o
 }
+/// Proves `circ` three times and checks each proof natively and on the EVM.
+fn prove(name: &str, circ: &Circuit, g: usize, w: &[bool], y: H, bound: H) {
+    let half = HalfCircuit::of(circ);
+    let index = Index::new(&half);
+    let com = index.commitment();
+    let piop = {
+        let mut a = [0u8; 20];
+        a[19] = 0x77;
+        a
+    };
+    let mut chain = Chain::default();
+    chain.install(Address::from(piop), &evm::v5z::contract(g, &com).code);
+    let st = Statement {
+        y,
+        root: bound,
+        piop: key_of(piop),
+    };
+    for run in 0..3 {
+        let t = Instant::now();
+        let cells = circ.cells(w);
+        let p = prover::prove(&half, &index, &com, &st, &cells);
+        let op = open(p.tables, &p.claims, &index);
+        let tp = t.elapsed().as_secs_f64();
+        let ok =
+            verify(&com, &st, &p.proof, g).is_ok() && verify_openings(g, &com, &p.commitments, &p.claims, &op).is_ok();
+        let pcs = evm::v5z::statement(&com, &p.commitments, &p.claims);
+        let data = evm::v5z::frame(&st, &p.proof, &pcs).unwrap();
+        let ex = chain.proof_frame_execution(&data).unwrap();
+        let mut other = st.clone();
+        other.root[0] ^= 1;
+        println!(
+            "{name} 2^{g} run {run}: prove {tp:.2}s verified {ok} evm {} frame {}B gas {} | other tx refused {}",
+            chain.leanpcs_verifier(&data, ex).accepted,
+            data.len(),
+            proof_frame_gas(&data, ex).total,
+            verify(&com, &other, &p.proof, g)
+                .map(|(c, cl)| verify_openings(g, &com, &c, &cl, &op).is_err())
+                .unwrap_or(true)
+        );
+    }
+}
+/// PLAN.md Section 5.1: the pool's proof and the authority's proof, joined by `auth`.
+fn split() {
+    println!("split: in out arity levels perms rows fits2^22");
+    for (n, m, ar, d) in [(2, 2, 4, 8), (2, 2, 4, 10), (2, 3, 4, 10)] {
+        let (rows, perms, _, _) = build(true, n, m, ar, d, None);
+        println!("{n} {m} {ar} {d} {perms} {rows} {}", rows + 504 + 16 <= 1 << 22);
+    }
+    let (rows, _, _) = build_authority(None);
+    let ga = (10..=22).find(|&g| supported(g) && rows + 504 + 16 <= 1 << g).unwrap();
+    println!("authority: rows {rows}, smallest supported size 2^{ga}");
+    prover::set_memory_defaults();
+    pcs_claim::threads_from_env();
+    let secret = |t: &str| k(&[t.as_bytes()]);
+    let (msk, salt) = (secret("owner"), secret("fresh salt"));
+    let a = k(&[&lab(L_[0]), &msk]);
+    let auth = k(&[&salt, &a]);
+    let (n, m, ar, d, g) = (2, 2, 4, 8, 22);
+    let (_, _, circ, yw) = build(true, n, m, ar, d, Some(g));
+    let circ = circ.unwrap();
+    let (w, y, bound, words) = witness(Some((a, salt)), n, m, ar, d, false);
+    println!(
+        "pool digest equals the contract's: {}",
+        read(&circ.outputs(&w), &yw) == y
+    );
+    let (_, ac, aw) = build_authority(Some(ga));
+    let ac = ac.unwrap();
+    let wit = |msk: &H, salt: &H| [bits(msk), bits(salt), bits(&bound)].concat();
+    let out = |msk: &H, salt: &H| read(&ac.outputs(&wit(msk, salt)), &aw);
+    println!("both proofs show the same auth: {}", out(&msk, &salt) == auth);
+    println!(
+        "another owner's secret refused: {}",
+        out(&secret("thief"), &salt) != auth
+    );
+    // The thief names their own authority for someone else's notes: the notes are no longer in the tree.
+    // The contract would hash the thief's `auth` with the same roots, nullifiers and outputs.
+    let thief = k(&[&lab(L_[0]), &secret("thief")]);
+    let mut swap = w.clone();
+    swap[..256].copy_from_slice(&bits(&thief));
+    let mut theirs = words.clone();
+    theirs[0] = k(&[&salt, &thief]);
+    println!(
+        "another authority for the same notes refused: {}",
+        read(&circ.outputs(&swap), &yw) != digest(&theirs)
+    );
+    // The same swap in a tree that does hold the thief's notes passes, so the refusal above is the tree's.
+    let (own, own_y, _, _) = witness(Some((thief, salt)), n, m, ar, d, false);
+    println!(
+        "the thief's own notes under the thief's authority accepted: {}",
+        read(&circ.outputs(&own), &yw) == own_y
+    );
+    prove("pool", &circ, g, &w, y, bound);
+    prove("authority", &ac, ga, &wit(&msk, &salt), auth, bound);
+}
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("split") {
+        return split();
+    }
     println!("in out arity levels leaves perms rows fits2^22");
     for (n, m, ar, d) in [
         (1, 2, 2, 16),
@@ -274,7 +419,7 @@ fn main() {
         (2, 2, 4, 16),
         (2, 3, 4, 10),
     ] {
-        let (rows, perms, _, _) = build(n, m, ar, d, None);
+        let (rows, perms, _, _) = build(false, n, m, ar, d, None);
         println!(
             "{n} {m} {ar} {d} 2^{} {perms} {rows} {}",
             if ar == 2 { d } else { 2 * d },
@@ -288,14 +433,14 @@ fn main() {
     let th = pcs_claim::threads_from_env();
     let (n, m, ar, d, g) = (2, 2, 4, 8, 22);
     assert!(supported(g));
-    let (_, _, circ, yw) = build(n, m, ar, d, Some(g));
+    let (_, _, circ, yw) = build(false, n, m, ar, d, Some(g));
     let circ = circ.unwrap();
-    let (w, y, bound) = witness(n, m, ar, d, false);
+    let (w, y, bound, _) = witness(None, n, m, ar, d, false);
     println!(
         "honest digest equals the contract's: {}",
         read(&circ.outputs(&w), &yw) == y
     );
-    let (wc, yc, _) = witness(n, m, ar, d, true);
+    let (wc, yc, _, _) = witness(None, n, m, ar, d, true);
     println!(
         "outputs exceeding inputs by 1 refused: {}",
         read(&circ.outputs(&wc), &yw) != yc
