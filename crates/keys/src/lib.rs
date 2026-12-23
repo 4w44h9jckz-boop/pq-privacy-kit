@@ -3,7 +3,7 @@
 //! ```text
 //! seed (64 bytes, as BIP-39 gives)
 //! ├─ pq_master        HKDF-SHA-256(salt "pqsap/spend/pq-master/v1")          scheme666, as it is
-//! ├─ zk_msk           HKDF-SHA-256(salt "pqsap/spend/zk-msk/v1")             scheme666, as it is (Row Z)
+//! ├─ zk_msk           HKDF-SHA-256(salt "pqsap/spend/zk-msk/v1")             scheme666, as it is (Row Z's msk)
 //! └─ kit leaves       HKDF-SHA-256(salt "pqkit/keys/v1", info = label), 32 bytes each
 //!    ├─ "pqkit/keys/erc8441-master/v1"  → keygen_seed(·, 3, name, j, 128) → ERC-8441 keygen   scheme3, as it is
 //!    ├─ "pqkit/keys/agile-seed/v1"      → Receiver::from_seed(·, suites)                     kem-agi, as it is
@@ -25,7 +25,7 @@ pub mod labels;
 
 use hkdf::Hkdf;
 use pqkit_interfaces::{Bytes32, Error, keys::KeyTree};
-use pqkit_spending::Root;
+use pqkit_spending::{Root, row_z};
 use pqkit_viewing::suites::{self, SPEND_CLAIMED, ScanKey, ViewKey};
 use pqsa_channel::scheme3::{self, MetaAddress, Scanner, Tracking};
 use pqsa_core::StealthScheme;
@@ -70,10 +70,17 @@ impl Wallet {
         PqMaster::from_wallet_seed(self.seed.as_ref())
     }
 
-    /// Row Z's secret, which v0.1 does not use.
+    /// Row Z's secret `msk`.
     #[must_use]
     pub fn zk_master(&self) -> ZkMaster {
         ZkMaster::from_wallet_seed(self.seed.as_ref())
+    }
+
+    /// What opens Row Z accounts: `msk`, and the root of the keys its proofs designate. The vendored
+    /// `ZkMaster` shows `msk` only through `expose`.
+    #[must_use]
+    pub fn row_z(&self) -> row_z::Root {
+        row_z::Root { msk: Zeroizing::new(*self.zk_master().expose()), pq: self.pq_master() }
     }
 
     /// The master that ERC-8441's key generation starts from.
@@ -107,7 +114,17 @@ impl Wallet {
     /// If a suite is unknown to the vendored wallet.
     #[must_use]
     pub fn agile(&self, suites: &[u8]) -> Agile {
-        Agile { receiver: Receiver::from_seed(&self.leaf(labels::AGILE_SEED), suites), pq: self.pq_master() }
+        Agile { receiver: Receiver::from_seed(&self.leaf(labels::AGILE_SEED), suites), pq: self.pq_master(), z: None }
+    }
+
+    /// [`Self::agile`], listing Row Z before the other rows.
+    ///
+    /// # Panics
+    ///
+    /// As [`Self::agile`].
+    #[must_use]
+    pub fn agile_with_row_z(&self, suites: &[u8]) -> Agile {
+        Agile { z: Some(self.row_z()), ..self.agile(suites) }
     }
 
     /// The pool's secrets.
@@ -177,10 +194,12 @@ impl KeyTree for Erc8441 {
 }
 
 /// An agile-suites receiver's keys. It lists Row M (`0x03`) first and `0x01` second, under one key, so a
-/// sender that does not know Row M pays the same address.
+/// sender that does not know Row M pays the same address. Made by [`Wallet::agile_with_row_z`], it
+/// lists Row Z's `C` before both.
 pub struct Agile {
     receiver: Receiver,
     pq: PqMaster,
+    z: Option<row_z::Root>,
 }
 
 impl Agile {
@@ -188,6 +207,12 @@ impl Agile {
     #[must_use]
     pub fn spending_point(&self) -> pqsa_ec::CompressedPoint {
         pqsa_ec::public_point(&self.spend().spending).expect("a valid scalar")
+    }
+
+    /// What opens its Row Z accounts, if it lists Row Z.
+    #[must_use]
+    pub fn row_z(&self) -> Option<&row_z::Root> {
+        self.z.as_ref()
     }
 }
 
@@ -206,8 +231,11 @@ impl KeyTree for Agile {
     fn publish(&self) -> (suites::MetaAddress, Vec<u8>) {
         let key = self.spending_point();
         let suites = self.receiver.keys.iter().map(|k| (k.id, k.pk.clone())).collect::<Vec<ViewKey>>();
-        let meta =
-            suites::MetaAddress { spends: vec![(SPEND_CLAIMED, key), (pqsap_wallet::spend::SPEND_EOA, key)], suites };
+        let meta = suites::MetaAddress {
+            row_z: self.z.as_ref().map(row_z::Root::commitment),
+            spends: vec![(SPEND_CLAIMED, key), (pqsap_wallet::spend::SPEND_EOA, key)],
+            suites,
+        };
         let bytes = meta.to_bytes().expect("lists of one to 255 entries");
         (meta, bytes)
     }

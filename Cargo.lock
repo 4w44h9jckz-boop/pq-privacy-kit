@@ -2686,6 +2686,7 @@ dependencies = [
  "pqkit-devchain",
  "pqkit-interfaces",
  "pqkit-keys",
+ "pqkit-leanpcs",
  "pqkit-pir",
  "pqkit-spending",
  "pqkit-viewing",
@@ -2767,11 +2768,13 @@ dependencies = [
  "hex",
  "lean_sphincs",
  "pqkit-interfaces",
+ "pqkit-leanpcs",
  "pqsa-channel",
  "pqsa-core",
  "pqsa-ec",
  "pqsa-spending",
  "serde_json",
+ "sha3 0.10.9",
  "zeroize",
 ]
 

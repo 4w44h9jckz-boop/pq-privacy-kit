@@ -79,8 +79,11 @@ fn scheme666_rows_from_the_wallet_seed() {
         assert_eq!(*seed, bytes(&v["acct_seed"]));
     }
     for v in all["row_z"].as_array().unwrap() {
-        let zk: ZkMaster = wallet(&bytes(&v["wallet_seed"])).zk_master();
+        let w = wallet(&bytes(&v["wallet_seed"]));
+        let zk: ZkMaster = w.zk_master();
         assert_eq!(zk.expose().to_vec(), bytes(&v["msk"]));
+        assert_eq!(w.row_z().msk.to_vec(), bytes(&v["msk"]));
+        assert_eq!(w.row_z().commitment().to_vec(), bytes(&v["spend_pk_c"]));
     }
 }
 
@@ -136,6 +139,22 @@ fn agile_lists_row_m_and_the_eoa_row() {
     assert_eq!(keys.scan().iter().map(|k| k.suite).collect::<Vec<_>>(), [1, 3]);
     // Another seed, other keys.
     assert_ne!(wallet(&[8; 64]).agile(&[1, 3]).publish().1, bytes);
+}
+
+/// With Row Z, the agile receiver lists `C` first, and the rest as before.
+#[test]
+fn agile_can_list_row_z_first() {
+    let w = wallet(&[9; 64]);
+    let (plain, _) = w.agile(&[1, 3]).publish();
+    let keys = w.agile_with_row_z(&[1, 3]);
+    let (meta, bytes) = keys.publish();
+    assert_eq!(pqkit_viewing::suites::SPEND_ROW_Z, pqkit_spending::row_z::ROW);
+    assert_eq!(meta.row_z, Some(w.row_z().commitment()));
+    assert_eq!(bytes[2], pqkit_spending::row_z::ROW);
+    assert_eq!((meta.spends.clone(), meta.suites.clone()), (plain.spends, plain.suites));
+    assert_eq!(pqkit_viewing::suites::MetaAddress::from_bytes(&bytes).unwrap(), meta);
+    assert_eq!(keys.row_z().map(|r| *r.msk), Some(*w.row_z().msk));
+    assert!(w.agile(&[1]).row_z().is_none());
 }
 
 /// The pool's viewing keys are not the account's.

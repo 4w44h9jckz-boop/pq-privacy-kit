@@ -8,6 +8,10 @@ pub const SECP256K1_VERIFIER: [u8; 20] = short_address(0x81a1);
 /// The protocol's leanSPHINCS verifier. Key and message: 40 bytes each. Proof: 6,772 bytes.
 pub const LEANSPHINCS_VERIFIER: [u8; 20] = short_address(0x81a3);
 
+/// The leanPCS verifier, as the kit's chain places it (the draft's `LEANPCS_SCHEME`, `0x12`). Key: a PIOP
+/// contract's address and 12 bytes. Message: the statement's two public words.
+pub const LEANPCS_VERIFIER: [u8; 20] = short_address(0x12);
+
 /// The selector of the default code's set-key operation.
 pub const SET_KEY: u8 = 0x01;
 

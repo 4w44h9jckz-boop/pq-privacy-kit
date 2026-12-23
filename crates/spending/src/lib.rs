@@ -4,8 +4,9 @@
 //! |---|---|---|---|
 //! | `0x01` | [`Eoa`] | none | secp256k1 |
 //! | `0x03` | [`Claimed`] | secp256k1, once, together with the new key's signature | the installed post-quantum key |
+//! | `0xf4` | [`row_z::RowZ`] | a leanPCS proof that designates a leanSPHINCS key, and that key's signature | the same |
 //!
-//! Both pay `address(spending_pk + tweak(ss)·G)`, so a payment made for `0x01` can be claimed as
+//! `0x01` and `0x03` pay `address(spending_pk + tweak(ss)·G)`, so a payment made for `0x01` can be claimed as
 //! `0x03`. The two families differ only in how `ss` becomes the tweak ([`Tweak`]).
 //!
 //! **`0x01` is not post-quantum.** A quantum computer that sees one signature of the account, or that
@@ -17,6 +18,7 @@
 
 pub mod eip8141;
 mod lean;
+pub mod row_z;
 
 pub use lean::LeanSphincs;
 

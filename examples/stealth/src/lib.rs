@@ -6,7 +6,10 @@
 //! addresses privately. Every account is claimed under Row M, which installs a leanSPHINCS key and
 //! turns the secp256k1 key off, and then swept with the leanSPHINCS key alone. Then the agile suites:
 //! Carol registers a 31-byte commitment, and Alice reads her key list from a server and checks it
-//! against the commitment.
+//! against the commitment. Last, Row Z: Dave lists a commitment `C` before his other rows; Alice pays
+//! the account contract of her payment's `acct_commit`, which no one has deployed yet; and Dave opens it
+//! in one transaction. That transaction carries a leanPCS proof that designates a leanSPHINCS key for
+//! the account, that key's signature, the factory's deploy, the account's validation and the sweep.
 //!
 //! Alice's and Bob's main accounts are ordinary secp256k1 accounts: what is post-quantum here is the
 //! delivery and the stealth accounts, not the accounts the money comes from or goes to.
@@ -14,7 +17,7 @@ pub use pqkit_carrier::frame::Form;
 use pqkit_carrier::frame::{Aggregated, Call, Frame, FrameTx, Slot};
 use pqkit_devchain::{
     Chain, Invalid, Receipt, blob as chain_blob,
-    contracts::{ANNOUNCER, REGISTRY},
+    contracts::{ANNOUNCER, FACTORY, REGISTRY},
 };
 use pqkit_interfaces::{
     Error, Random, Secret, TxDigest,
@@ -27,7 +30,10 @@ use pqkit_interfaces::{
 };
 use pqkit_keys::Wallet;
 use pqkit_pir::{Client, Public, SEED_BYTE_LEN, Table, directory, memos};
-use pqkit_spending::{Claimed, PqStealth, Pqsap, Root, eip8141};
+use pqkit_spending::{
+    Claimed, PqStealth, Pqsap, Root, eip8141,
+    row_z::{self, Designations, RowZ},
+};
 use pqkit_viewing::{
     announcer, blob,
     channel::{self, Channel},
@@ -36,7 +42,7 @@ use pqkit_viewing::{
     suites::{self, SPEND_CLAIMED, Suites},
 };
 use pqkit_wallet::{Changes, OsRandom, Rules, Signer};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 use zeroize::Zeroizing;
 
 /// The local chain's id.
@@ -97,7 +103,9 @@ impl World {
     /// [`Self::new`], with transactions carried as `form` says.
     #[must_use]
     pub fn with_form(form: Form) -> Self {
-        Self { chain: Chain::with_stealth_contracts(CHAIN_ID), form }
+        let mut chain = Chain::with_stealth_contracts(CHAIN_ID);
+        chain.set_pcs(Arc::new(|file: &[u8]| pqkit_leanpcs::prover::proven(file)));
+        Self { chain, form }
     }
 
     fn call(&self, sender: [u8; 20], slots: Vec<Slot>, frames: Vec<Frame>, blob_hashes: Vec<[u8; 32]>) -> Call {
@@ -132,8 +140,8 @@ impl World {
         let authorizations = authorize(&FrameTx.digest(&call))?;
         let (receipt, bytes) = match self.form {
             Form::Inline => {
-                let bytes = FrameTx.package(&call, &authorizations)?;
-                (self.chain.submit_raw(&bytes, &blobs.1)?, bytes.len())
+                let (bytes, files) = FrameTx.package_with_files(&call, &authorizations)?;
+                (self.chain.submit_raw_with(&bytes, &blobs.1, &files)?, bytes.len())
             }
             Form::Aggregated => {
                 let wrapper = Aggregated.package(&call, &authorizations)?;
@@ -609,7 +617,148 @@ pub fn agile(w: &mut World, report: &mut Report) -> Result<(), Failure> {
     Ok(())
 }
 
-/// Both runs on one chain.
+/// The gas of a leanPCS proof frame: the PIOP contract's run, which the chain charges as used.
+pub const PCS_FRAME_GAS: u64 = 30_000;
+/// The gas of the factory's deploy of a Row Z account.
+pub const DEPLOY_GAS: u64 = 150_000;
+/// The gas of a Row Z account's validation.
+pub const VERIFY_GAS: u64 = 30_000;
+
+/// Dave's Row Z payment, found and not yet opened.
+pub struct RowZPaid {
+    /// The proof system, indexed once.
+    pub designations: Designations,
+    /// Dave's main account.
+    pub dave_main: [u8; 20],
+    /// What opens his Row Z accounts.
+    pub root: row_z::Root,
+    /// The accounts he found.
+    pub owned: Vec<Owned>,
+}
+
+impl RowZPaid {
+    /// The row on this chain.
+    #[must_use]
+    pub fn row(&self) -> RowZ<'_> {
+        RowZ { designations: &self.designations, chain_id: CHAIN_ID }
+    }
+}
+
+/// Row Z up to the payment found. Alice deploys the PIOP contract through the factory, once for the
+/// chain. She reads Dave's meta-address and pays under Row Z, the row he lists first, and Dave finds the
+/// payment by scanning.
+///
+/// # Errors
+///
+/// The first step that failed.
+pub fn row_z_paid(w: &mut World, report: &mut Report) -> Result<RowZPaid, Failure> {
+    let (alice, alice_signer) = account(w, 0xa4, 10 * ETH)?;
+    let (dave_main, _) = account(w, 0xd1, ETH)?;
+    let wallet = Wallet::new(Zeroizing::new([0xd0; 64]));
+    let dave = wallet.agile_with_row_z(&[0x01, 0x03]);
+    let designations = Designations::new();
+
+    let code = designations.system().piop_code();
+    let deploy = row_z::deploy_call(&[row_z::constructor(), code.clone()].concat());
+    let frames = vec![Frame::entry_point(FACTORY, 1_500_000, deploy)];
+    let s = w.send_as(alice, &alice_signer, frames, (vec![], vec![]))?;
+    if w.chain.code(row_z::PIOP) != code {
+        return Err("the PIOP contract is not where Row Z expects it".into());
+    }
+    let g = report.gas("row-z/deploy-piop", &s);
+    report.say(format!(
+        "Alice deploys Row Z's PIOP contract ({} bytes) through EIP-7997's factory, once for the chain: {g}",
+        code.len()
+    ));
+
+    let (meta, bytes) = dave.publish();
+    let c = meta.row_z.ok_or("Dave lists no Row Z")?;
+    let published = directory::published(&dave_main, bytes, |_| Some(meta.suites.clone())).ok_or("list")?;
+    let row = RowZ { designations: &designations, chain_id: CHAIN_ID };
+    let payment = Payment { viewing: &Suites, spending: &row, to: &published, key: &c, terms: &() };
+    let rules = Rules::new(Changes::Pause);
+    let n = pay::send(&payment, &mut (), &rules, &mut OsRandom)?.release(|| Ok::<_, Failure>(()))?;
+    let s = pay_and_announce(w, (alice, &alice_signer), suites::SCHEME_ID, &n, ETH)?;
+    let g = report.gas("row-z/pay", &s);
+    report.say(format!("Alice pays Dave 1 ETH under Row Z, to an account with no code yet: {g}"));
+
+    let scan = dave.scan();
+    let mut owned = vec![];
+    for (_, n) in w.announcements(suites::SCHEME_ID) {
+        if let Some(f) = pay::scan(&Suites, &row, &scan, &c, &mut (), &n) {
+            owned.push(Owned { address: address(&f.target)?, how: "Row Z", secret: Box::new(f.candidate) });
+        }
+    }
+    let root = dave.row_z().ok_or("Dave has no Row Z root")?.clone();
+    Ok(RowZPaid { designations, dave_main, root, owned })
+}
+
+/// The slots and frames of a transaction from the Row Z account of `o` that sends `value` to `to`. It
+/// deploys the account first if it has no code.
+///
+/// # Errors
+///
+/// If `o` is not an account of `root`'s.
+pub fn row_z_call(
+    w: &World,
+    row: &RowZ<'_>,
+    root: &row_z::Root,
+    o: &Owned,
+    to: [u8; 20],
+    value: u128,
+) -> Result<(Vec<Slot>, Vec<Frame>), Failure> {
+    let (acct, account) = row.account(root, o.secret())?;
+    if account != o.address {
+        return Err("not this owner's account".into());
+    }
+    let (key, r) = row.key(root, o.secret())?;
+    let slots = vec![
+        Slot::leanpcs(row_z::PIOP, &acct, &r, PCS_FRAME_GAS),
+        Slot::native(&eip8141::LEANSPHINCS_VERIFIER, &key).ok_or("leanSPHINCS")?,
+    ];
+    let mut frames = vec![];
+    if w.chain.code(account).is_empty() {
+        frames.push(Frame::entry_point(FACTORY, DEPLOY_GAS, row_z::deploy_call(&row_z::initcode(&acct))));
+    }
+    frames.push(Frame::verify_code(VERIFY_GAS, key.to_vec()));
+    frames.push(Frame::call(to, value, 30_000, vec![]));
+    Ok((slots, frames))
+}
+
+/// Opens the Row Z account of `o` and moves everything out of it to `to`, in one transaction.
+///
+/// # Errors
+///
+/// What the kit or the chain refused.
+pub fn open_row_z(w: &mut World, row: &RowZ<'_>, root: &row_z::Root, o: &Owned, to: [u8; 20]) -> Result<Sent, Failure> {
+    let balance = w.chain.balance(o.address);
+    let (slots, frames) = row_z_call(w, row, root, o, to, balance)?;
+    let cost = w.call(o.address, slots, frames, vec![]).max_fee;
+    let value = balance.checked_sub(cost).ok_or("too little to pay for opening the account")?;
+    let (slots, frames) = row_z_call(w, row, root, o, to, value)?;
+    w.send(o.address, slots, frames, (vec![], vec![]), |d| row.claim(root, o.secret(), d))
+}
+
+/// The Row Z run.
+///
+/// # Errors
+///
+/// The first step that failed.
+pub fn row_z(w: &mut World, report: &mut Report) -> Result<(), Failure> {
+    let paid = row_z_paid(w, report)?;
+    let before = w.chain.balance(paid.dave_main);
+    for o in &paid.owned {
+        let s = open_row_z(w, &paid.row(), &paid.root, o, paid.dave_main)?;
+        report.found.push(("Dave", o.how));
+        let g = report.gas("row-z/open", &s);
+        report
+            .say(format!("Dave opens his account with a proof that designates its key, deploys it and sweeps it: {g}"));
+    }
+    report.swept.push(("Dave", w.chain.balance(paid.dave_main) - before));
+    Ok(())
+}
+
+/// The three runs on one chain.
 ///
 /// # Errors
 ///
@@ -628,5 +777,6 @@ pub fn run_as(form: Form) -> Result<Report, Failure> {
     let mut report = Report::default();
     erc8441(&mut w, &mut report)?;
     agile(&mut w, &mut report)?;
+    row_z(&mut w, &mut report)?;
     Ok(report)
 }

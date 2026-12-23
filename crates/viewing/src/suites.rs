@@ -27,6 +27,10 @@ pub const SCHEME_ID: u64 = wallet::SCHEME_ID;
 /// vendored decoder does not know it, because its table is not extended yet.
 pub const SPEND_CLAIMED: u8 = 0x03;
 
+/// Row Z's id in the spending list (scheme666's `SPEND_ID_ROW_Z`). Its key is the 32-byte commitment `C`,
+/// not a point. The vendored decoder skips it, as it skips any row it does not know.
+pub const SPEND_ROW_Z: u8 = 0xf4;
+
 /// The bytes of a sealed note beyond its plaintext.
 pub const SEAL_BYTES: usize = 16;
 
@@ -156,6 +160,8 @@ pub fn envelope_len(id: u8, note: usize) -> Option<usize> {
 /// What a receiver publishes for accounts: spending keys and viewing keys, each most preferred first.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MetaAddress {
+    /// Row Z's commitment `C`, listed before every other row when there is one.
+    pub row_z: Option<Bytes32>,
     /// Spending rows with their secp256k1 keys.
     pub spends: Vec<(u8, CompressedPoint)>,
     /// Suites with their viewing keys.
@@ -164,32 +170,45 @@ pub struct MetaAddress {
 
 impl MetaAddress {
     /// The entry's bytes, by the vendored encoder: version 1 for spending row `0x01` alone, else
-    /// version 2.
+    /// version 2. Row Z's entry, `0xf4 ‖ 0x0020 ‖ C`, goes first in the spending list.
     ///
     /// # Errors
     ///
     /// [`Error::Malformed`] if a list is empty or has more than 255 entries.
     pub fn to_bytes(&self) -> Result<Vec<u8>, Error> {
         let fits = |n: usize| (1..=255).contains(&n);
-        if !fits(self.spends.len()) || !fits(self.suites.len()) {
+        if !fits(self.spends.len() + usize::from(self.row_z.is_some())) || !fits(self.suites.len()) {
             return Err(Error::Malformed);
         }
         let point = |p: &CompressedPoint| {
             k256::PublicKey::from_sec1_bytes(p.as_bytes()).map(|k| k.to_projective()).map_err(|_| Error::Malformed)
         };
         let spends = self.spends.iter().map(|(id, p)| Ok((*id, point(p)?))).collect::<Result<_, Error>>()?;
-        Ok(wallet::MetaAddress { spends, suites: self.suites.clone() }.to_bytes())
+        let mut v = wallet::MetaAddress { spends, suites: self.suites.clone() }.to_bytes();
+        if let Some(c) = &self.row_z {
+            if v[0] == wallet::META_V1 {
+                // Version 2 for the one entry: its id and length before the key.
+                let len = (spend::SPEND_PK_LEN as u16).to_be_bytes();
+                v.splice(0..1, [wallet::META_V2, 1, spend::SPEND_EOA, len[0], len[1]]);
+            }
+            v[1] += 1;
+            v.splice(2..2, [&[SPEND_ROW_Z, 0, 32][..], c].concat());
+        }
+        Ok(v)
     }
 
     /// Reads an entry. The vendored decoder applies its rules to the whole entry, and then this one
-    /// reads the spending list again for [`SPEND_CLAIMED`], which the vendored one skips.
+    /// reads the spending list again for [`SPEND_CLAIMED`] and [`SPEND_ROW_Z`], which the vendored one
+    /// skips.
     ///
     /// # Errors
     ///
-    /// [`Error::Malformed`] as the vendored decoder refuses, or for a `0x03` key that is not a point.
+    /// [`Error::Malformed`] as the vendored decoder refuses, for a `0x03` key that is not a point, or a
+    /// Row Z key that is not 32 bytes.
     pub fn from_bytes(b: &[u8]) -> Result<Self, Error> {
         let suites = wallet::MetaAddress::decode(b).map_err(|_| Error::Malformed)?.meta.suites;
         let point = |b: &[u8]| pqsa_ec::decode_point(b).map_err(|_| Error::Malformed);
+        let mut row_z = None;
         let spends = if b[0] == wallet::META_V1 {
             vec![(spend::SPEND_EOA, point(&b[1..34])?)]
         } else {
@@ -200,12 +219,14 @@ impl MetaAddress {
                 let (key, after) = rest[3..].split_at(len);
                 if spend::SPEND_SCHEMES.contains(&id) || id == SPEND_CLAIMED {
                     out.push((id, point(key)?));
+                } else if id == SPEND_ROW_Z {
+                    row_z = Some(key.try_into().map_err(|_| Error::Malformed)?);
                 }
                 rest = after;
             }
             out
         };
-        Ok(Self { spends, suites })
+        Ok(Self { row_z, spends, suites })
     }
 
     /// The key for spending row `row`, if it is listed.
@@ -308,10 +329,11 @@ mod tests {
         let (r, suites, _) = receiver();
         let key = pqsa_ec::decode_point(&r.meta_address().to_bytes()[1..34]).unwrap();
         // One spending key under 0x01 is version 1, byte for byte the vendored entry.
-        let v1 = MetaAddress { spends: vec![(SPEND_EOA, key)], suites: suites.clone() };
+        let v1 = MetaAddress { row_z: None, spends: vec![(SPEND_EOA, key)], suites: suites.clone() };
         assert_eq!(v1.to_bytes().unwrap(), r.meta_address().to_bytes());
         // Both rows. A decoder without 0x03 still finds 0x01.
-        let both = MetaAddress { spends: vec![(SPEND_CLAIMED, key), (SPEND_EOA, key)], suites };
+        let both =
+            MetaAddress { row_z: None, spends: vec![(SPEND_CLAIMED, key), (SPEND_EOA, key)], suites: suites.clone() };
         let bytes = both.to_bytes().unwrap();
         for (meta, bytes) in [(&v1, v1.to_bytes().unwrap()), (&both, bytes.clone())] {
             assert_eq!(MetaAddress::from_bytes(&bytes).unwrap(), *meta);
@@ -324,8 +346,25 @@ mod tests {
         let mut bad = bytes;
         bad[5] = 0x07; // the 0x03 key is no point
         assert!(MetaAddress::from_bytes(&bad).is_err());
-        assert_eq!(MetaAddress { spends: vec![], suites: vec![] }.to_bytes(), Err(Error::Malformed));
+        assert_eq!(MetaAddress { row_z: None, spends: vec![], suites: vec![] }.to_bytes(), Err(Error::Malformed));
         assert_eq!(commitment(&v1.to_bytes().unwrap()), r.commitment());
+
+        // Row Z goes first. The vendored decoder skips it and reads the rest as before.
+        for spends in [vec![], vec![(SPEND_EOA, key)], vec![(SPEND_CLAIMED, key), (SPEND_EOA, key)]] {
+            let z = MetaAddress { row_z: Some([0xc7; 32]), spends: spends.clone(), suites: suites.clone() };
+            let bytes = z.to_bytes().unwrap();
+            assert_eq!(&bytes[..5], &[wallet::META_V2, 1 + spends.len() as u8, SPEND_ROW_Z, 0, 32]);
+            assert_eq!(MetaAddress::from_bytes(&bytes).unwrap(), z);
+            let vendored = wallet::MetaAddress::decode(&bytes).unwrap();
+            assert_eq!(vendored.skipped_spends.first(), Some(&SPEND_ROW_Z));
+            if spends.len() == 1 {
+                assert_eq!(vendored.meta, r.meta_address(), "the one 0x01 entry, now in version 2");
+            }
+            let mut short = bytes.clone();
+            short[4] = 31; // a 31-byte Row Z key
+            short.remove(5);
+            assert!(MetaAddress::from_bytes(&short).is_err());
+        }
     }
 
     /// The two families never give the same secret, and rows ask for theirs.

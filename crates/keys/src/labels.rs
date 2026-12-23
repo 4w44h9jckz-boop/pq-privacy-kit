@@ -34,6 +34,8 @@ pub const ALL: &[(Label, &str)] = &[
     (POOL_NK.0, "kit: leaf"),
     (POOL_VIEW.0, "kit: leaf"),
     (Label("pqkit/row-m/leanSPHINCS/v1"), "kit: a claimed account's leanSPHINCS seed, as Row M's scheme label"),
+    (Label("pqkit/row-z/leanSPHINCS/v1"), "kit: the seed of the key a Row Z proof designates, as its scheme label"),
+    (Label("pqkit/row-z/key/v1"), "kit: Row Z, the designation a proof is bound to"),
     (Label("pqkit/pir/leaf/v1"), "kit: PIR table, leaf"),
     (Label("pqkit/pir/node/v1"), "kit: PIR table, node"),
     (Label("pqkit/pir/empty/v1"), "kit: PIR table, padding"),

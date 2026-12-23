@@ -113,6 +113,20 @@ impl Frame {
             data: [&[0x01][..], installs].concat(),
         }
     }
+
+    /// A `DEFAULT` frame: the entry point calls `target` with `data`. An account's first transaction can
+    /// deploy it this way, through EIP-7997's factory, before the account validates.
+    #[must_use]
+    pub fn entry_point(target: Address, gas: u64, data: Vec<u8>) -> Self {
+        Self { mode: Mode::Default, flags: 0, target: Some(target), gas, value: 0, data }
+    }
+
+    /// The sender's own code validating, given `data`, and approving execution and payment with
+    /// `APPROVE`.
+    #[must_use]
+    pub fn verify_code(gas: u64, data: Vec<u8>) -> Self {
+        Self { gas, data, ..Self::verify() }
+    }
 }
 
 /// A claim the transaction will prove: the verifier, the key, the message, and the length of the proof.
