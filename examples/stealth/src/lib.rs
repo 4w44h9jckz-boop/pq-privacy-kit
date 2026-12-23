@@ -351,6 +351,8 @@ pub struct Report {
     pub found: Vec<(&'static str, &'static str)>,
     /// What each receiver swept to its main account, in wei.
     pub swept: Vec<(&'static str, u128)>,
+    /// The code of each contract the run used, as its chain holds it.
+    pub code: Vec<(&'static str, Vec<u8>)>,
 }
 
 impl Report {
@@ -750,9 +752,15 @@ pub fn row_z(w: &mut World, report: &mut Report) -> Result<(), Failure> {
     for o in &paid.owned {
         let s = open_row_z(w, &paid.row(), &paid.root, o, paid.dave_main)?;
         report.found.push(("Dave", o.how));
+        let code = w.chain.code(o.address);
+        let runtime = code.get(..code.len().saturating_sub(66)).unwrap_or_default().to_vec();
+        report.code.push(("Row Z account, without its 66 bytes of immutables", runtime));
         let g = report.gas("row-z/open", &s);
-        report
-            .say(format!("Dave opens his account with a proof that designates its key, deploys it and sweeps it: {g}"));
+        let frames: Vec<String> = s.receipt.frames.iter().map(|f| f.gas.to_string()).collect();
+        report.say(format!(
+            "Dave opens his account with a proof that designates its key, deploys it and sweeps it: {g}; frames {}",
+            frames.join(" ")
+        ));
     }
     report.swept.push(("Dave", w.chain.balance(paid.dave_main) - before));
     Ok(())
@@ -778,5 +786,13 @@ pub fn run_as(form: Form) -> Result<Report, Failure> {
     erc8441(&mut w, &mut report)?;
     agile(&mut w, &mut report)?;
     row_z(&mut w, &mut report)?;
+    for (name, at) in [
+        ("ERC-5564 announcer", ANNOUNCER),
+        ("ERC-6538 registry", REGISTRY),
+        ("EIP-7997 factory", FACTORY),
+        ("Row Z PIOP", row_z::PIOP),
+    ] {
+        report.code.push((name, w.chain.code(at)));
+    }
     Ok(report)
 }

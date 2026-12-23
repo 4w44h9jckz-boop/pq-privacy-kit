@@ -537,6 +537,8 @@ pub struct Report {
     pub found: Vec<(&'static str, u128)>,
     /// What each holds at the end: in the pool for Bob and Carol, and Carol's withdrawal.
     pub balances: Vec<(&'static str, u128)>,
+    /// The code of each contract the run used, as its chain holds it.
+    pub code: Vec<(&'static str, Vec<u8>)>,
 }
 
 fn line(r: &mut Report, name: &str, step: &str, s: &Sent) {
@@ -616,6 +618,15 @@ pub fn run_as(systems: Arc<Systems>, form: Form) -> Result<Report, Failure> {
     ];
     for (who, wei) in &r.balances {
         r.lines.push(format!("{who}: {wei} wei"));
+    }
+    for (name, at) in [
+        ("pool", w.pool),
+        ("pool HASCLAIM helper", CLAIMS),
+        ("pool approval PIOP", APPROVALS),
+        ("pool transfer PIOP, one input", TRANSFERS_ONE),
+        ("pool transfer PIOP, two inputs", TRANSFERS_TWO),
+    ] {
+        r.code.push((name, w.chain.code(at)));
     }
     Ok(r)
 }

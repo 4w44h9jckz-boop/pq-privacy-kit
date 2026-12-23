@@ -1,0 +1,18 @@
+[package]
+name = "pqkit-records"
+version = "0.0.0"
+description = "The gas, bytes and code of both examples, in both carrier forms, checked against records.json by one command"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+pqkit-example-stealth = { path = "../stealth" }
+pqkit-example-pool = { path = "../pool" }
+sha3.workspace = true
+hex.workspace = true
+serde_json = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

@@ -2762,6 +2762,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqkit-records"
+version = "0.0.0"
+dependencies = [
+ "hex",
+ "pqkit-example-pool",
+ "pqkit-example-stealth",
+ "serde_json",
+ "sha3 0.10.9",
+]
+
+[[package]]
 name = "pqkit-spending"
 version = "0.0.0"
 dependencies = [

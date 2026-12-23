@@ -1,0 +1,279 @@
+{
+  "about": "Every transaction of examples/stealth and examples/pool, in both carrier forms, with the gas its payer paid for and its length as the block holds it, on the kit's local chain; and the code of every contract the two runs used. Written and checked by examples/records.",
+  "code": [
+    {
+      "bytes": 137,
+      "keccak256": "0xc02a0be855782d213d64e69d3f572e0a57b15256274fe9d94e941340fd1b59af",
+      "name": "Row Z account, without its 66 bytes of immutables"
+    },
+    {
+      "bytes": 593,
+      "keccak256": "0xa06e520f6ae32cfd891de6da49f9579a21117fb99713c319f30b025ab7f03bde",
+      "name": "ERC-5564 announcer"
+    },
+    {
+      "bytes": 2642,
+      "keccak256": "0xb6dca67ef8f419ab4bd87b22b70063e241c93eb8ecc4791dcbc578b4966be73a",
+      "name": "ERC-6538 registry"
+    },
+    {
+      "bytes": 69,
+      "keccak256": "0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989",
+      "name": "EIP-7997 factory"
+    },
+    {
+      "bytes": 4654,
+      "keccak256": "0xf691f7d5f3471d5d834c46068013aee56e335471582d6bbc853d0bc229f57d3a",
+      "name": "Row Z PIOP"
+    },
+    {
+      "bytes": 3213,
+      "keccak256": "0xdae368d7a331f8756c51e4edbf5970607664e3bed223d0d89478c6b0930491aa",
+      "name": "pool"
+    },
+    {
+      "bytes": 39,
+      "keccak256": "0x3988cde5010a604be22809bd5ac2aa36730cd539d3ebef464a7ef0b0b1c8e0f6",
+      "name": "pool HASCLAIM helper"
+    },
+    {
+      "bytes": 4654,
+      "keccak256": "0x806d48f248ff4bc2b55250daaf8edd74c5b63103b9f93ff77842de9efde6566c",
+      "name": "pool approval PIOP"
+    },
+    {
+      "bytes": 5082,
+      "keccak256": "0x260496731f103a9c6ba15fedbd445f4d22d840baf60af07c57c70cd6b6feadbd",
+      "name": "pool transfer PIOP, one input"
+    },
+    {
+      "bytes": 5082,
+      "keccak256": "0x7bc5f07f88a3ca9a8df5e920db7ae7c6a493255c4e16bd7bd8bc9465564b0982",
+      "name": "pool transfer PIOP, two inputs"
+    }
+  ],
+  "command": "cargo run --release -p pqkit-records -- --check",
+  "steps": [
+    {
+      "aggregated": {
+        "bytes": 2019,
+        "gas": 1237046
+      },
+      "inline": {
+        "bytes": 2019,
+        "gas": 1237046
+      },
+      "name": "erc8441/register"
+    },
+    {
+      "aggregated": {
+        "bytes": 2154,
+        "gas": 143000
+      },
+      "inline": {
+        "bytes": 2154,
+        "gas": 143000
+      },
+      "name": "erc8441/pay"
+    },
+    {
+      "aggregated": {
+        "bytes": 520,
+        "gas": 38488
+      },
+      "inline": {
+        "bytes": 520,
+        "gas": 38488
+      },
+      "name": "erc8441/pay-on-channel"
+    },
+    {
+      "aggregated": {
+        "bytes": 650,
+        "gas": 44696
+      },
+      "inline": {
+        "bytes": 650,
+        "gas": 44696
+      },
+      "name": "erc8441/pay-in-blob"
+    },
+    {
+      "aggregated": {
+        "bytes": 411,
+        "gas": 124224
+      },
+      "inline": {
+        "bytes": 7182,
+        "gas": 356440
+      },
+      "name": "erc8441/claim/ERC-8441"
+    },
+    {
+      "aggregated": {
+        "bytes": 210,
+        "gas": 77821
+      },
+      "inline": {
+        "bytes": 6983,
+        "gas": 344744
+      },
+      "name": "erc8441/sweep/ERC-8441"
+    },
+    {
+      "aggregated": {
+        "bytes": 411,
+        "gas": 124224
+      },
+      "inline": {
+        "bytes": 7182,
+        "gas": 356440
+      },
+      "name": "erc8441/claim/blob"
+    },
+    {
+      "aggregated": {
+        "bytes": 210,
+        "gas": 77821
+      },
+      "inline": {
+        "bytes": 6983,
+        "gas": 344744
+      },
+      "name": "erc8441/sweep/blob"
+    },
+    {
+      "aggregated": {
+        "bytes": 411,
+        "gas": 124224
+      },
+      "inline": {
+        "bytes": 7182,
+        "gas": 356440
+      },
+      "name": "erc8441/claim/channel memo"
+    },
+    {
+      "aggregated": {
+        "bytes": 210,
+        "gas": 77821
+      },
+      "inline": {
+        "bytes": 6983,
+        "gas": 344744
+      },
+      "name": "erc8441/sweep/channel memo"
+    },
+    {
+      "aggregated": {
+        "bytes": 384,
+        "gas": 44378
+      },
+      "inline": {
+        "bytes": 384,
+        "gas": 44378
+      },
+      "name": "agile/register"
+    },
+    {
+      "aggregated": {
+        "bytes": 1673,
+        "gas": 112280
+      },
+      "inline": {
+        "bytes": 1673,
+        "gas": 112280
+      },
+      "name": "agile/pay"
+    },
+    {
+      "aggregated": {
+        "bytes": 411,
+        "gas": 124224
+      },
+      "inline": {
+        "bytes": 7182,
+        "gas": 356440
+      },
+      "name": "agile/claim"
+    },
+    {
+      "aggregated": {
+        "bytes": 210,
+        "gas": 77821
+      },
+      "inline": {
+        "bytes": 6983,
+        "gas": 344744
+      },
+      "name": "agile/sweep"
+    },
+    {
+      "aggregated": {
+        "bytes": 4953,
+        "gas": 1056192
+      },
+      "inline": {
+        "bytes": 4953,
+        "gas": 1056192
+      },
+      "name": "row-z/deploy-piop"
+    },
+    {
+      "aggregated": {
+        "bytes": 1673,
+        "gas": 112280
+      },
+      "inline": {
+        "bytes": 1673,
+        "gas": 112280
+      },
+      "name": "row-z/pay"
+    },
+    {
+      "aggregated": {
+        "bytes": 956,
+        "gas": 178915
+      },
+      "inline": {
+        "bytes": 7726,
+        "gas": 397296
+      },
+      "name": "row-z/open"
+    },
+    {
+      "aggregated": {
+        "bytes": 1579,
+        "gas": 366462
+      },
+      "inline": {
+        "bytes": 1579,
+        "gas": 366486
+      },
+      "name": "pool/shield"
+    },
+    {
+      "aggregated": {
+        "bytes": 4013,
+        "gas": 377214
+      },
+      "inline": {
+        "bytes": 4013,
+        "gas": 377178
+      },
+      "name": "pool/transfer"
+    },
+    {
+      "aggregated": {
+        "bytes": 2797,
+        "gas": 294151
+      },
+      "inline": {
+        "bytes": 2797,
+        "gas": 294175
+      },
+      "name": "pool/withdraw"
+    }
+  ],
+  "tolerance": "Gas within 10 parts in 10,000 of the record: calldata with fresh randomness has a different number of zero bytes each run. Lengths and code exactly."
+}

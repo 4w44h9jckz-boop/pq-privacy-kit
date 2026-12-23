@@ -46,3 +46,12 @@ jobs:
       - run: cargo test -p pqkit-example-pool --locked -- --ignored --nocapture
         env:
           RUSTFLAGS: -C target-cpu=native
+  records:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      # Both examples in both carrier forms: every transaction's gas and length, and every contract's code,
+      # against examples/records/records.json.
+      - run: cargo run --release --locked -p pqkit-records -- --check
+        env:
+          RUSTFLAGS: -C target-cpu=native
