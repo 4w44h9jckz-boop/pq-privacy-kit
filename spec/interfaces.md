@@ -103,9 +103,9 @@ Keccak permutations, where `N` is 1 for this note and 2 for a note with a tag, a
 |---|---|---|---|
 | `Viewing` for ERC-8441 | `viewing::hybrid` | scheme3 | byte for byte the vendored `open`; opens a channel when the payment carries one |
 | `Viewing` for a channel | `viewing::channel` | scheme5 | `candidates` runs the scanner on a copy, `confirm` on the real one |
-| `Viewing` for the agile suites | `viewing::suites` | kem-agi | byte for byte the vendored `send`; the key list may list Row M (`0x03`) |
+| `Viewing` for the agile suites | `viewing::suites` | kem-agi | byte for byte the vendored `send`; the key list may list Row M (`0x03`) and Row Z (`0xf4`) |
 | blob form | `viewing::blob` | scheme5 | not a module: it moves ERC-8441 ciphertexts into a blob and back |
-| `Spending`, `Account` | `spending` | scheme3, scheme666 | `Eoa` pays an address; `Claimed` is Row M with leanSPHINCS |
+| `Spending`, `Account` | `spending` | scheme3, scheme666 | `Eoa` pays an address; `Claimed` is Row M with leanSPHINCS; `row_z::RowZ` is Row Z, which a leanPCS proof opens (`spec/row-z.md`) |
 | `KeyTree` | `keys` | all | below |
 | `PrivateLookup` | `pir` | ChalametPIR | below |
 
@@ -126,8 +126,9 @@ set-key call: `0x01 ‖ verifier ‖ public key`, proved in the same transaction
 
 ## Keys
 
-One 64-byte wallet seed, as BIP-39 gives. scheme666 already derives Row M's and Row Z's roots from it.
-Every other module gets a leaf, `HKDF-SHA-256(salt = "pqkit/keys/v1", ikm = seed, info = label, 32)`, and
+One 64-byte wallet seed, as BIP-39 gives. scheme666 already derives Row M's and Row Z's roots from it:
+`Wallet::row_z` gives Row Z's `msk` with the post-quantum master, and `Wallet::agile_with_row_z` lists Row
+Z's `C` before the other rows. Every other module gets a leaf, `HKDF-SHA-256(salt = "pqkit/keys/v1", ikm = seed, info = label, 32)`, and
 starts where its own repository says its input comes from the wallet:
 
 | leaf | then | gives |
@@ -177,15 +178,80 @@ valid only if a statement file proves every such statement, and it pays `PCS_GAS
 of its floor. `MULFIELD` (`0x1f`, the product in GF(2^192), 10 gas) is there for the PIOP contracts; the
 nine vectors of its draft are a test. A PIOP contract named as a proof frame's own verifier returns the
 statement and so holds, under its own address: a contract asks `HASCLAIM` for `LEANPCS_VERIFIER`. It deploys the vendored
-announcer and registry from their build output at their canonical addresses. It does not model state gas,
-`APPROVE` from contract code, `FRAMEDATALOAD`, `FRAMEDATACOPY`, `FRAMEPARAM`, `BLOBHASH`, delegation,
-vouching, or the exact gas of account access; its figures are the draft's rules applied to these
-transactions, not a client's.
+announcer and registry from their build output at their canonical addresses, and has EIP-7997's factory
+from genesis, with nonce 1. An account with code validates in its `VERIFY` frame by a static call from the
+entry point, and `APPROVE` (`0xaa`) there takes effect once the call succeeds; outside a `VERIFY` frame it
+reverts. It does not model state gas, `APPROVE` outside a `VERIFY` frame, `FRAMEDATALOAD`, `FRAMEDATACOPY`,
+`FRAMEPARAM`, `BLOBHASH`, delegation, vouching, or the exact gas of account access; its figures are the
+draft's rules applied to these transactions, not a client's.
+
+## Two carriers: proofs inline, or in the block's aggregate
+
+A wallet chooses the form when it sends (`carrier::frame::Form`). Both forms have the same digest, so the
+same authorizations travel in either unchanged, and the transaction's hash does not change:
+
+- **Inline** (`FrameTx`): every proof in its frame.
+- **Aggregated** (`Aggregated`): each leanSPHINCS proof frame is carried elided (flag `0x40`, no proof),
+  and its proof goes beside the transaction to whoever builds the block. The wrapper is
+  `rlp([tx, [[record, proof], ...]])`, the content of EIP-8288's wrapper in mode `0`.
+  - A stripped proof's record is the verifier as a word, the claim with the signature hash resolved, and
+    the proof's length in 4 big-endian bytes. That is what EIP-8141's draft says an aggregate must bind;
+    the encoding is the kit's, since the draft gives none.
+  - A leanPCS statement's record is the leanPCS draft's: `0^31 ‖ 0x12 ‖ statement ‖ PCS_VK_HASH`, with
+    zeros for the hash, which the draft leaves open.
+
+`Chain::include` takes a block of wrappers:
+
+1. Each transaction must be what `elide` outputs.
+2. Each proof in the aggregate is checked once.
+3. The proven records must be exactly those the block's transactions depend on, as EIP-8288's union
+   check asks.
+4. Each stripped frame pays `STRIPPED_GAS`, 30,000, as a leanPCS frame pays `PCS_GAS`.
+
+If any transaction is invalid, nothing changes. The block's `dependencies_hash`, the Keccak-256 of its
+records, stands in for the leanPCS draft's `DEPS_HASH`. Only leanSPHINCS proofs are stripped:
+
+- a secp256k1 proof is 65 bytes;
+- a leanPCS frame is what its PIOP contract runs on.
+
+The two forms cost differently, so a call's `max_fee` names one of them (`Form::max_cost`). A fee budget
+made for the aggregated form alone is refused inline: `max fee below the base fees`. The chain checks each
+proof directly, where a real aggregate would prove them all at once, and it does not model EIP-8288's
+wrapper beyond its proofs.
+
+| a step of `examples/stealth` | inline | aggregated |
+|---|---|---|
+| claiming an account (Row M) | 356,440 gas, 7,182 bytes | 124,224 gas, 411 bytes |
+| sweeping it | 344,744 gas, 6,983 bytes | 77,821 gas, 210 bytes |
+| opening a Row Z account | 397,296 gas, 7,726 bytes | 178,915 gas, 956 bytes |
+
+A pool transfer carries leanPCS frames only, so it costs the same in both forms. Tests:
+
+- `examples/stealth/tests/carriers.rs` moves one set of authorizations between the two forms.
+- `crates/devchain/tests/aggregate.rs` refuses an elided frame outside a block, a proof that does not
+  verify, a dependency that is not proven, and a proof that nothing depends on.
+- Both example runs take the same steps in both forms.
+
+## Records
+
+`examples/records/records.json` holds every transaction of both examples in both forms, with its gas and its
+length, and the code of every contract the two runs used, by its Keccak-256: the vendored announcer and
+registry, EIP-7997's factory, the pool and its helper, Row Z's account, and the four PIOP contracts. One
+command runs both examples in both forms and compares:
+
+```bash
+RUSTFLAGS="-C target-cpu=native" cargo run --release -p pqkit-records -- --check
+```
+
+A transaction whose calldata holds fresh randomness has a different number of zero bytes each run, and its
+gas moves by some tens. So gas matches within 0.1% of its record; lengths and code match exactly. CI runs
+the check.
 
 ## The stealth run
 
 `examples/stealth` uses nothing but the kit's crates. Alice pays Bob three ways and Carol once; they find
-every payment, claim the account with a leanSPHINCS key, and sweep it:
+every payment, claim the account with a leanSPHINCS key, and sweep it. Then Alice pays Dave under Row Z,
+and he opens the account (`spec/row-z.md`). Inline:
 
 | step | gas | bytes sent |
 |---|---|---|
@@ -197,10 +263,14 @@ every payment, claim the account with a leanSPHINCS key, and sweep it:
 | a payment under the first suite Carol's list offers | 112,280 | 1,673 |
 | claiming an account: set-key, proved by the old key and the new | 356,440 | 7,182 |
 | sweeping it, signed by leanSPHINCS | 344,744 | 6,983 |
+| Row Z's PIOP contract, deployed through the factory once per chain | 1,056,192 | 4,953 |
+| a payment under Row Z, to an account with no code yet | 112,280 | 1,673 |
+| opening it: a leanPCS proof and the designated key's signature, the deploy and the sweep | 397,296 | 7,726 |
 
 The floor of 48 gas per byte of a 6,772-byte leanSPHINCS signature is 325,056 gas of each claim and
 sweep. Alice reads Bob's meta-address and Carol's list by private lookup; Bob finds the channel payment by
-looking up the next 20 addresses of the channel. Six tests show what is refused: a server that hands out
+looking up the next 20 addresses of the channel. The aggregated form's figures are in the section on the
+two carriers. Six tests show what is refused: a server that hands out
 another key, a key list that changed while the guard pauses changes, a list that does not match its
 commitment, an announcement whose address was changed, a sweep before the claim and a classical spend
 after it; and a blob found again after it was pruned and delivered from elsewhere.

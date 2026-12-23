@@ -126,18 +126,22 @@ solc 0.8.30, `--optimize --via-ir`; `tools/contracts.py` compiles it again and c
 `examples/pool`: Alice shields one ether to Bob; Bob finds it and pays Carol 0.6 with 0.4 back to himself;
 Carol finds hers and withdraws it to an ordinary account. Notes travel in the agile suites' envelope; each
 owner's wallet finds them by scanning the pool's events, builds the tree from them, and tells which of its
-notes are spent from the `Nullified` events and its prover key. On the local chain, with 4 vCPUs:
+notes are spent from the `Nullified` events and its prover key. On the local chain, with 4 vCPUs, as
+`examples/records/records.json` records them (gas moves by some tens between runs, with the random bytes of
+the envelopes and proofs):
 
 | step | gas | bytes sent | statement files |
 |---|---|---|---|
-| Alice shields 1 ether to Bob | 366,462 | 1,579 | none |
-| Bob pays Carol 0.6, 0.4 back to himself | 377,226 | 4,013 | 1,471,554 and 1,196,266 bytes |
-| Carol withdraws 0.6 | 294,115 | 2,797 | 1,469,994 and 1,198,362 bytes |
+| Alice shields 1 ether to Bob | 366,486 | 1,579 | none |
+| Bob pays Carol 0.6, 0.4 back to himself | 377,178 | 4,013 | 1,471,554 and 1,196,266 bytes |
+| Carol withdraws 0.6 | 294,175 | 2,797 | 1,469,994 and 1,198,362 bytes |
 
 The PIOP contracts take 14,820 gas for a transfer and 13,749 for an approval, and each leanPCS frame adds
 `PCS_GAS`, 5,000. Most of the rest is the tree's storage. The statement files go to the block's aggregation;
 the chain checks them directly (`prover::proven`), which is what the aggregation's PCS circuit would prove.
 The run takes 17 s with `-C target-cpu=native`: 3 s to index the circuits, 7 s for each transfer's proof.
+In the aggregated form (`spec/interfaces.md`) the run costs the same: its proofs are leanPCS frames, which
+stay in the transaction, and only the gas accounts' secp256k1 signatures remain, which are not stripped.
 
 Each owner pays gas from an ordinary account kept for it, which the chain shows (plan, Q15).
 
