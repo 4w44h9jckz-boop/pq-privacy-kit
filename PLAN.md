@@ -5,12 +5,13 @@
 > `main`.
 
 Status: **draft v3, 2026-12-23.** v3 adds private lookups for key lists and channel payments, and the
-blob form of a channel (Sections 2 and 6.2), records phases 2 and 3, and proposes rotation defaults
+blob form of a channel (Sections 2 and 6.2), records phases 2 to 6, and proposes rotation defaults
 (Section 6.1). v2 separated who may spend from the pool's circuit, after the ethresear.ch post on private
 account abstraction (Section 5.1). v1 added a post-quantum pool shaped like Railgun. The owner's answers up
 to round 4 are in Section 11. What is still open is in Section 10, each item with a default. Kit code so
 far: interfaces, and viewing, spending, keys and lookups on the vendored code; a frame-transaction
-carrier, a local chain, and the stealth run of phase 4. `spikes/` on this branch
+carrier, a local chain with leanPCS proof frames, the stealth run of phase 4, and the pool's circuits,
+contract and run of phases 5 and 6. `spikes/` on this branch
 holds the feasibility check behind Section 5.
 
 ## TL;DR
@@ -38,7 +39,9 @@ not live, so v0.1 runs on a local chain.
 profiles are written and tested (Section 4), the sources are vendored and checked by CI, and one wallet
 seed derives every key (Section 6). Phase 4 is done: on a local chain with EIP-8141's frame transactions,
 Alice pays Bob three ways and Carol once, and both find, claim and sweep every payment through the kit
-alone. The pool's circuit, phase 5, is next.
+alone. Phases 5 and 6 are done: the pool's two circuits prove on leanPCS, and on the same chain Alice
+shields to Bob, Bob pays Carol and Carol withdraws, each transfer with a transfer proof and an approval
+proof, and twelve refusal tests. Phase 7, aggregation and accounts, is next.
 
 ## 1. Sources
 
@@ -375,8 +378,8 @@ Each vendored tree keeps its own `vectors/` directory, because scheme3 and schem
 | 2, **done** | vendoring | `tools/vendor.py`, lock file, first patch, CI | the 190 tests pass from vendored copies, and an edited vendored file fails CI | a source cannot be composed without editing it by hand |
 | 3, **done** | keys | the key tree, label registry, capability types | every vendored vector still passes through the tree | an existing derivation cannot be a leaf of one tree |
 | 4, **done** | stealth address, end to end | pay, pay again (channel memo), scan, claim (Row M), sweep, through the kit's interface only. On ERC-8441 first, then on the agile suites. The key list and the channel's payments read through private lookups; one payment in the blob form | the run passes on a chain with frame transactions | the example calls a vendored crate directly |
-| 5 | the pool's circuit | the two statements of Section 5.1 as a specification, vectors from an independent generator, the circuits, a prover crate | every vector passes, and a planted fault in each constraint is caught | a 2-in-2-out transfer needs more than 2^22 rows |
-| 6 | the pool, end to end | contracts for the tree, nullifiers, shield, transfer and unshield; notes delivered in the KEM envelope | Alice shields to Bob, Bob transfers to Carol, Carol unshields, on a local chain, and each contract check of Section 5 has a refusal test | a flow needs a classical key to keep funds or privacy safe |
+| 5, **done** | the pool's circuit | the two statements of Section 5.1 as a specification, vectors from an independent generator, the circuits, a prover crate | every vector passes, and a planted fault in each constraint is caught | a 2-in-2-out transfer needs more than 2^22 rows |
+| 6, **done** | the pool, end to end | contracts for the tree, nullifiers, shield, transfer and unshield; notes delivered in the KEM envelope | Alice shields to Bob, Bob transfers to Carol, Carol unshields, on a local chain, and each contract check of Section 5 has a refusal test | a flow needs a classical key to keep funds or privacy safe |
 | 7 | aggregation and accounts | the `Carrier` forms; Row Z's claim as a proof frame; pinned bytecode and gas records | gas is reproduced by one `--check` command | the same authorization cannot move between carriers unchanged |
 | 8 | TypeScript + Wasm | the package, using kem-agi's proved KEM modules where they exist | all vectors pass in Node and in a browser, and it drives both examples | a KEM call reaches code other than the named module |
 | 9 | conformance kit | kem-agi's checklist extended from viewing to spending, membership, proofs, keys and aggregation | it passes both examples and catches a planted fault in each module | a team has to read the runner's source to write an adapter |
@@ -423,6 +426,75 @@ Publishing packages, opening pull requests in the source repositories, commissio
   messages, 6,772-byte signatures, 23,500 gas). The kit's `TxDigest` became 40 bytes.
 - **leanSPHINCS exists in Rust**, in leanPCS (`crates/upstream/lean_sphincs`). Row M uses it instead of
   scheme666's SLH-DSA stand-in. Key generation takes 1.3 s; one key signs at most 130,687 times.
+
+### Phase 6 record
+
+Done on 2026-12-23, `examples/pool` at `5b038e1`. What the phase added:
+
+- **The chain verifies leanPCS proof frames** (the leanPCS and MULFIELD drafts). `MULFIELD` (`0x1f`)
+  matches the draft's nine vectors. A proof frame to `LEANPCS_VERIFIER` runs its PIOP contract in the pure
+  context, and holds if the contract returns the frame's 40-byte statement. The transaction is valid only
+  if a statement file proves every such statement, and it pays `PCS_GAS` (5,000) for each frame. The chain
+  checks a statement file directly, which is what the aggregation's PCS circuit would prove; EIP-8288's
+  aggregation is not built.
+- **The carrier takes leanPCS frames**: a slot's message is literal, and packaging returns the statement
+  files.
+- **The pool's wallet side**: row `0xf6` under `pqsap/v1`, the pool address (`mpk` and viewing keys), the
+  key tree over the wallet's pool secrets, and the one-secret authority (D13).
+- **`contracts/Pool.sol`**, written for the kit (Apache-2.0, solc 0.8.30 `--via-ir`). It holds ether, keeps
+  Railgun's incremental tree, and binds both proofs to a hash of the call's envelopes, withdrawal, chain and
+  pool. It reads claims through 39 bytes of code that run `HASCLAIM` under `LEANPCS_VERIFIER`.
+
+| step | gas | bytes sent | statement files |
+|---|---|---|---|
+| Alice shields 1 ether to Bob | 366,462 | 1,579 | none |
+| Bob pays Carol 0.6, 0.4 back to himself | 377,226 | 4,013 | 1.47 MB and 1.20 MB |
+| Carol withdraws 0.6 | 294,115 | 2,797 | 1.47 MB and 1.20 MB |
+
+The PIOP contracts take 14,820 gas (transfer, 2^22 rows) and 13,749 (approval, 2^18). The run takes 17 s
+with `-C target-cpu=native` on 4 vCPUs. Twelve refusals, each with valid proofs that do not fit the call:
+
+- the contract refuses an unknown root, a spent note, and one note twice in one transfer (the circuit
+  counts it twice);
+- it also refuses changed outputs, envelopes or recipient, a withdrawal proved for another note, an
+  approval of another `auth`, and no approval;
+- a PIOP named as its own verifier holds only under its own address, which the contract never asks about;
+- a transfer sent to a second pool with the same tree is refused, because the bound names the pool;
+- the chain refuses a transaction with a statement file missing.
+
+Building the run caught one bug: the carrier put a leanPCS key's 12 zero bytes before the PIOP address.
+
+"Would show it wrong" did not happen: no classical key guards a note. Two things still rest on
+secp256k1:
+
+- the accounts that pay the gas of a transfer, which link the transfers to them (Q15);
+- Alice's account, which the ether comes from.
+
+A shield of `2^128` wei or more is refused by the contract but not tested, since no balance reaches it. Not
+built: ERC-20 notes, relayer fees, the 2-in-3-out shape, and aggregation.
+
+### Phase 5 record
+
+Done on 2026-12-23, `crates/pool` at `64d1cdf`, on leanPCS `e4725d8` (v5z, one gate):
+
+| circuit | Keccak-f | rows used | rows |
+|---|---|---|---|
+| transfer, 1 in, 2 out | 19 | 2,206,400 | 2^22 |
+| transfer, 2 in, 2 out | 32 | 3,727,557 | 2^22 |
+| approval | 2 | 226,596 | 2^18 |
+
+- **Vectors.** A pure-Python generator, `tools/vectors/pool.py`, has its own Keccak. It writes the
+  vectors: labels, empty nodes, a held tree, four transfers and two approvals. The values, statements
+  and circuits match all of them, and CI regenerates the file.
+- **Planted faults.** Each of 14 is caught. Four hashing faults, and the approval without its salt, fail a
+  vector. Each dropped constraint lets through a cheat that the real circuit refuses.
+- **Proving.**
+  - A transfer proves in 6.8 s after 1.4 s of setup, with `-C target-cpu=native` (GFNI and AVX-512); it
+    takes 70 s without. It makes a 386-byte frame and a statement file of about 1.47 MB.
+  - An approval proves in 0.47 s and makes a 1.2 MB file.
+
+The "would show it wrong" condition did not happen: 2-in-2-out fits in 2^22 rows with about 4
+permutations to spare. A 2-in-3-out shape, which Q15's default asks about, is not built.
 
 ### Phase 4 record
 
