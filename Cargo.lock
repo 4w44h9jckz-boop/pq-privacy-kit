@@ -2722,6 +2722,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqkit-leanpcs"
+version = "0.0.0"
+dependencies = [
+ "evm",
+ "pcs_claim",
+ "pqkit-interfaces",
+ "quotient",
+]
+
+[[package]]
 name = "pqkit-pir"
 version = "0.0.0"
 dependencies = [
@@ -2736,12 +2746,11 @@ dependencies = [
 name = "pqkit-pool"
 version = "0.0.0"
 dependencies = [
- "evm",
  "hex",
- "pcs_claim",
  "pqkit-carrier",
  "pqkit-interfaces",
  "pqkit-keys",
+ "pqkit-leanpcs",
  "pqkit-viewing",
  "pqkit-wallet",
  "quotient",

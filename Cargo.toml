@@ -9,6 +9,7 @@ members = [
     "crates/devchain",
     "crates/carrier",
     "crates/wallet",
+    "crates/leanpcs",
     "crates/pool",
     "examples/stealth",
     "examples/pool",
@@ -61,6 +62,7 @@ pqkit-pir = { path = "crates/pir" }
 pqkit-devchain = { path = "crates/devchain" }
 pqkit-carrier = { path = "crates/carrier" }
 pqkit-wallet = { path = "crates/wallet" }
+pqkit-leanpcs = { path = "crates/leanpcs" }
 pqkit-pool = { path = "crates/pool" }
 
 # leanPCS (MIT or Apache-2.0), which its authors call unreviewed. Only the pinned commit is used.

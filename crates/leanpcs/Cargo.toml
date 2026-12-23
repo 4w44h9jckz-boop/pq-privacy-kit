@@ -1,0 +1,17 @@
+[package]
+name = "pqkit-leanpcs"
+version = "0.0.0"
+description = "Statements as circuits of leanPCS's gate, and their proofs as leanPCS proof frames with statement files"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pqkit-interfaces.workspace = true
+quotient.workspace = true
+evm.workspace = true
+pcs_claim.workspace = true
+
+[lints]
+workspace = true
