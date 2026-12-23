@@ -33,6 +33,8 @@ def compile_runtime(solc: str, directory: pathlib.Path, source: str, contract: s
 
 def check() -> int:
     solc = os.environ.get("SOLC", "solc")
+    # solc runs in each contract's directory, so a relative path is taken from here first.
+    solc = os.path.abspath(solc) if os.sep in solc else solc
     version = subprocess.run([solc, "--version"], check=True, capture_output=True, text=True).stdout
     if SOLC_VERSION not in version:
         print(f"need solc {SOLC_VERSION}, got: {version.strip()}")

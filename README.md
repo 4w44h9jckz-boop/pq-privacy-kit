@@ -13,6 +13,7 @@ on the `PLAN` branch, which is never merged.
 | `crates/viewing` | ERC-8441, its channels, the agile suites, and the blob form, on the vendored code |
 | `crates/spending` | stealth accounts: the plain row, and Row M with a leanSPHINCS key under EIP-8141 |
 | `crates/keys` | one 64-byte wallet seed for all of them, and the list of every label |
+| `crates/pool` | the pool shaped like Railgun: note, tree, the transfer's and the approval's circuits and proofs on leanPCS |
 | `crates/pir` | private lookups of key lists and channel payments, checked against a root |
 | `crates/carrier` | EIP-8141 frame transactions: the digest a key signs, and the bytes a wallet sends |
 | `crates/wallet` | the wallet's guard, its signers and its randomness |
@@ -20,6 +21,7 @@ on the `PLAN` branch, which is never merged.
 | `examples/stealth` | Alice pays Bob and Carol on the local chain, and they find, claim and sweep every payment |
 | `profiles/` | which modules each protocol uses, and what that needs and gives |
 | `spec/interfaces.md` | how the modules fit together, and the pool's note |
+| `spec/pool.md` | the pool's values, statements, circuits and proofs |
 | `spec/profiles.md` | the profile format and its rules |
 | `vendor/` | the repositories the kit composes, each copied at one commit and checked by hash |
 
@@ -41,6 +43,13 @@ tools/lint.sh
 
 ```bash
 cargo run -p pqkit-example-stealth
+```
+
+The pool's transfer proofs take 2^22 rows, about 3 GB each, and are left out of `cargo test`. leanPCS needs the
+CPU's vector instructions to prove one in seconds instead of a minute:
+
+```bash
+RUSTFLAGS="-C target-cpu=native" cargo test -p pqkit-pool --test prove -- --ignored
 ```
 
 `tools/contracts.py` checks that the vendored contracts' bytecode is what solc 0.8.30 makes of their

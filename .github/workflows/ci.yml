@@ -19,6 +19,7 @@ jobs:
       - run: python3 tools/check_profiles.py
       - run: python3 tools/check_profiles.py --selftest
       - run: python3 -I tools/vectors/keys.py | diff - crates/keys/tests/leaves.json
+      - run: python3 -I tools/vectors/pool.py | diff - crates/pool/tests/vectors.json
   contracts:
     runs-on: ubuntu-24.04
     steps:
@@ -34,3 +35,10 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo test --workspace --locked
       - run: tools/lint.sh
+  pool-proofs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test -p pqkit-pool --locked --test prove -- --ignored --nocapture
+        env:
+          RUSTFLAGS: -C target-cpu=native

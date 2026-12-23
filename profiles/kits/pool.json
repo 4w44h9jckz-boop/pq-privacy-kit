@@ -16,6 +16,17 @@
     },
     "statements": [
       {
+        "name": "transfer, one note in",
+        "inputs": 1,
+        "outputs": 2,
+        "levels": {
+          "notes": 10
+        },
+        "note_bytes": 128,
+        "system": "leanpcs-v5z",
+        "permutations": 19
+      },
+      {
         "name": "transfer",
         "inputs": 2,
         "outputs": 2,

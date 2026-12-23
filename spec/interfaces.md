@@ -57,8 +57,9 @@ Writing the flows changed the sketch in Section 4 of the plan in six places:
 
 ## The pool's note
 
-`label(x)` is an ASCII text padded with zeros to 32 bytes. Phase 5 fixes the texts. All fields are 32
-bytes; an amount is a 128-bit integer, big-endian, after 16 zero bytes.
+`label(x)` is an ASCII text padded with zeros to 32 bytes; `spec/pool.md` gives the texts, the tree, the
+statements and their circuits. All fields are 32 bytes; an amount is a 128-bit integer, big-endian, after
+16 zero bytes.
 
 ```
 mpk        = keccak256(label ‖ A ‖ nk)               the receiver publishes it; hides the authority A
