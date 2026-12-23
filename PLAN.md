@@ -29,7 +29,7 @@ leanPCS's contract on an EVM: 3.1 s to prove on 4 vCPUs, a 386-byte proof frame 
 the proof part (*checked here*, Section 5). leanPCS is unreviewed and needs protocol changes that are
 not live, so v0.1 runs on a local chain.
 
-**First step.** The owner recreates this repository in git's SHA-1 format (Section 9, phase 0).
+**State.** Phase 0 is done: this repository is now in git's SHA-1 format (Section 9). Phase 1 is next.
 
 ## 1. Sources
 
@@ -79,7 +79,7 @@ All *checked here*, with Cargo 1.97.0 and git 2.43.0.
 
 | check | result | consequence |
 |---|---|---|
-| Cargo git dependency on a SHA-256 repository | fails, on a local repository and on scheme666 from GitHub. The same test on scheme3 (SHA-1) works | this repository is SHA-256 too, so no wallet could depend on it by git revision. Recreate it (D2) |
+| Cargo git dependency on a SHA-256 repository | fails, on a local repository and on scheme666 from GitHub. The same test on scheme3 (SHA-1) works | this repository was SHA-256 too, so no wallet could depend on it by git revision. It was recreated (D2) |
 | git submodule across the two formats | fails in both directions | scheme666 can only be vendored, whatever format the kit has |
 | two copies of `pqsa-core` in one workspace | Cargo refuses: "two packages named `pqsa-core`" | the kit takes `core`, `ec` and `kem` once, from scheme3 |
 | scheme5's `channel` on scheme3's `kem` | does not compile: `pqsa_kem::Kem` no longer exists there | one patch: an import line in 4 files |
@@ -271,7 +271,7 @@ Each vendored tree keeps its own `vectors/` directory, because scheme3 and schem
 
 | # | phase | output | done when | would show it wrong |
 |---|---|---|---|---|
-| 0 | setup (owner) | repository recreated as SHA-1, both branches moved | a test crate depends on the kit by git revision | — |
+| 0, **done** | setup (owner) | repository recreated as SHA-1, both branches moved | a test crate depends on the kit by git revision | — |
 | 1 | interfaces and profiles, on paper | Section 4 settled; kit profiles for ERC-8441, a channel, the agile suites and the pool; draft profiles for Privacy Pools and Tornado-style | all four protocols' flows are written with the interfaces alone | a module has to name a protocol, or a flow needs a step no interface has |
 | 2 | vendoring | `tools/vendor.py`, lock file, first patch, CI | the 190 tests pass from vendored copies, and an edited vendored file fails CI | a source cannot be composed without editing it by hand |
 | 3 | keys | the key tree, label registry, capability types | every vendored vector still passes through the tree | an existing derivation cannot be a leaf of one tree |
@@ -309,42 +309,16 @@ them. Proving in a browser is not part of phase 8: whether leanPCS's prover runs
 
 ### Owner's acts
 
-Recreating the repository, publishing packages, opening pull requests
-in the source repositories, commissioning a review, and contacting wallet and protocol teams.
+Publishing packages, opening pull requests in the source repositories, commissioning a review, and contacting wallet and protocol teams.
 
-### Phase 0 in commands
+### Phase 0 record
 
-The steps for the owner, rehearsed on a fresh clone up to the push:
+Done on 2026-12-23. The owner recreated the upstream and the fork in SHA-1 format, with a new initial
+commit holding the same files. The commits of this branch were replayed on top of it, on the fork;
+every file is identical to the old branch and only the commit hashes changed.
 
-1. Rename the current upstream and fork, for example to `pq-privacy-kit-old`.
-2. Create the new upstream **empty**: no README, no licence, and SHA-1 as the object format. The
-   format cannot be changed later.
-3. Move both branches with the commands below. `FORK` is the fork's owner and `UPSTREAM` the
-   upstream's. Clone the old **fork**: the old upstream has no `PLAN` branch.
-4. Fork it with **all branches**, not only the default one, so that `PLAN` comes along.
-5. Delete the old repositories once the new one is checked.
-
-```bash
-git clone https://github.com/FORK/pq-privacy-kit-old kit-old
-```
-
-```bash
-git -C kit-old fetch origin PLAN:PLAN
-```
-
-```bash
-git init --object-format=sha1 -b main kit-new
-```
-
-```bash
-git -C kit-old fast-export --signed-tags=strip main PLAN | git -C kit-new fast-import
-```
-
-```bash
-git -C kit-new push https://github.com/UPSTREAM/pq-privacy-kit main PLAN
-```
-
-Commit hashes change and commit signatures are dropped. Contents, authors and dates stay.
+Checked with Cargo: a test crate that depends on this repository by git revision resolves. The same
+test on the old SHA-256 repository fails with `unknown remote object format 'sha256'`.
 
 ## 10. Open questions
 
