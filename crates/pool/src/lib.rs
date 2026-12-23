@@ -8,10 +8,12 @@
 //!
 //! leanPCS is unreviewed, and so is this crate. Nothing here is fit for real funds.
 pub mod circuit;
+pub mod contract;
 pub mod note;
 pub mod prover;
 pub mod statement;
 pub mod tree;
+pub mod wallet;
 
 pub use pqkit_interfaces::Bytes32;
 

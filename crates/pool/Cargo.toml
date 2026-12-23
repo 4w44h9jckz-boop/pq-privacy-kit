@@ -9,12 +9,17 @@ publish.workspace = true
 
 [dependencies]
 pqkit-interfaces.workspace = true
+pqkit-carrier.workspace = true
+pqkit-keys.workspace = true
+pqkit-viewing.workspace = true
+zeroize.workspace = true
 sha3 = { workspace = true, features = ["std"] }
 quotient.workspace = true
 evm.workspace = true
 pcs_claim.workspace = true
 
 [dev-dependencies]
+pqkit-wallet.workspace = true
 sha2 = { workspace = true, features = ["std"] }
 hex = { workspace = true, features = ["std"] }
 serde_json = { workspace = true, features = ["std"] }

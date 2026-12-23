@@ -2725,11 +2725,16 @@ dependencies = [
  "evm",
  "hex",
  "pcs_claim",
+ "pqkit-carrier",
  "pqkit-interfaces",
+ "pqkit-keys",
+ "pqkit-viewing",
+ "pqkit-wallet",
  "quotient",
  "serde_json",
  "sha2 0.10.9",
  "sha3 0.10.9",
+ "zeroize",
 ]
 
 [[package]]
