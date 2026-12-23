@@ -42,3 +42,7 @@ jobs:
       - run: cargo test -p pqkit-pool --locked --test prove -- --ignored --nocapture
         env:
           RUSTFLAGS: -C target-cpu=native
+      # The pool end to end, and each refusal: thirteen transfer proofs on 2^22 rows.
+      - run: cargo test -p pqkit-example-pool --locked -- --ignored --nocapture
+        env:
+          RUSTFLAGS: -C target-cpu=native

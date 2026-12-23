@@ -77,7 +77,7 @@ A transfer takes `n · (3 + L) + m + 2 + D` permutations, `L` the levels and `D`
 ## The proofs
 
 A proof is a leanPCS proof frame's data, 386 bytes, `claim ‖ statement ‖ transcript` with the claim
-`32 ‖ 64 ‖ piop ‖ y ‖ bound`, then the statement's file: leanPCS's `statement_file`, the 40-byte statement,
+`32 ‖ 64 ‖ piop ‖ 12 zero bytes ‖ y ‖ bound`, then the statement's file: leanPCS's `statement_file`, the 40-byte statement,
 the number of PCS claims, then each claim and its opening, each after its length as a little-endian `u32`.
 `y` is the digest or `auth`; `piop` the address of the circuit's PIOP contract, which the transcript absorbs,
 so a proof is for one contract. The frame goes on chain; the file, about 1.5 MB for a transfer and 1.2 MB
@@ -92,6 +92,54 @@ proof copied into another transaction does the same thing there.
 
 `leanPCS v5z` is zero knowledge to about `Q · 2^-119` for `Q` calls to its hash, a figure leanPCS asserts and
 does not prove (its `docs/membership/V5Z160.md`, §5).
+
+## The contract
+
+`contracts/Pool.sol` is written for the kit (Apache-2.0) and holds ether only: a note's token is the zero word.
+It keeps the tree as Railgun's contract does, the last node of each level and the empty nodes, and remembers
+every root it has had and every nullifier it has seen.
+
+- `shield(npk, envelope)`, paid with the amount, computes the note, adds it, and emits
+  `Note(index, note, envelope)`.
+- `transfer(auth, roots, nullifiers, outputs[2], to, amount, envelope0, envelope1)` takes one or two inputs
+  and two outputs. It makes the checks above, rebuilds the digest and the bound, and asks whether the
+  transaction proves `(transfer PIOP for n inputs, digest, bound)` and `(approval PIOP, auth, bound)` under
+  `LEANPCS_VERIFIER`. Then it emits `Nullified(nullifiers)` and adds the first output. With `amount` zero it
+  adds the second, and `to` must be zero. Otherwise the second must be the withdrawal's note, with no envelope,
+  and the contract pays `amount` to `to`, last.
+
+```
+bound = keccak256(label("pqkit/pool/bound/v1") ‖ chain id ‖ pool ‖ to ‖ amount ‖ keccak256(envelope0) ‖ keccak256(envelope1))
+```
+
+every number and address as a word. The bound covers what neither proof shows: the envelopes, the
+withdrawal, and the chain and pool, so a transfer proved for one pool does nothing on another.
+
+Solidity has no way to emit `HASCLAIM`, so the contract calls 39 bytes of code that copy the calldata and
+return `HASCLAIM(LEANPCS_VERIFIER, 0, calldatasize)` (`contracts/build/Claims.json`, with its listing). That
+code names `LEANPCS_VERIFIER` itself: a PIOP contract named as a frame's own verifier returns the statement
+and so its claim holds, but under the PIOP's address, which the pool never asks about. The pool is built with
+solc 0.8.30, `--optimize --via-ir`; `tools/contracts.py` compiles it again and compares both codes.
+
+## The run
+
+`examples/pool`: Alice shields one ether to Bob; Bob finds it and pays Carol 0.6 with 0.4 back to himself;
+Carol finds hers and withdraws it to an ordinary account. Notes travel in the agile suites' envelope; each
+owner's wallet finds them by scanning the pool's events, builds the tree from them, and tells which of its
+notes are spent from the `Nullified` events and its prover key. On the local chain, with 4 vCPUs:
+
+| step | gas | bytes sent | statement files |
+|---|---|---|---|
+| Alice shields 1 ether to Bob | 366,462 | 1,579 | none |
+| Bob pays Carol 0.6, 0.4 back to himself | 377,226 | 4,013 | 1,471,554 and 1,196,266 bytes |
+| Carol withdraws 0.6 | 294,115 | 2,797 | 1,469,994 and 1,198,362 bytes |
+
+The PIOP contracts take 14,820 gas for a transfer and 13,749 for an approval, and each leanPCS frame adds
+`PCS_GAS`, 5,000. Most of the rest is the tree's storage. The statement files go to the block's aggregation;
+the chain checks them directly (`prover::proven`), which is what the aggregation's PCS circuit would prove.
+The run takes 17 s with `-C target-cpu=native`: 3 s to index the circuits, 7 s for each transfer's proof.
+
+Each owner pays gas from an ordinary account kept for it, which the chain shows (plan, Q15).
 
 ## Tests
 
@@ -120,6 +168,27 @@ does not prove (its `docs/membership/V5Z160.md`, §5).
   another output or nullifier, another shape, another contract, a flipped bit in the frame or the file,
   and a proof cut short or too long. `crates/devchain/tests/leanpcs.rs` sends an approval to the local
   chain: its PIOP contract runs there, `HASCLAIM` sees the claim, and the chain refuses the transaction
-  without the file, with a changed file, transcript or bound, and with no leanPCS verifier. A transfer's proof takes 7 s and about 3 GB on 4 vCPUs where leanPCS
-  can use the CPU's vector instructions (`-C target-cpu=native`), 70 s where it cannot; that test runs with
-  `--ignored`, in its own CI job. The approval's takes 0.5 s and 4 s, and runs with every test.
+  without the file, with a changed file, transcript or bound, and with no leanPCS verifier. A transfer's
+  proof takes 7 s and about 3 GB on 4 vCPUs where leanPCS can use the CPU's vector instructions
+  (`-C target-cpu=native`), 70 s where it cannot; that test runs with `--ignored`, in its own CI job. The
+  approval's takes 0.5 s and 4 s, and runs with every test.
+- **Refusals** (`examples/pool/tests/refusals.rs`). Each test sends valid proofs that do not fit the call,
+  and checks the reason the contract or the chain gives:
+
+  | what is wrong | refused by |
+  |---|---|
+  | a root the pool never had | the contract: `root` |
+  | a note spent before | the contract: `spent` |
+  | one note twice in one transfer, which the circuit counts twice | the contract: `spent` |
+  | an output changed after proving | the contract: the transfer's claim is not there |
+  | an envelope changed after proving | the contract: the bound differs |
+  | the withdrawal's recipient changed after proving | the contract: the bound differs |
+  | a withdrawal proved for one recipient's bound and another's note | the contract: `withdrawal` |
+  | an approval of another `auth`: another salt, or another secret | the contract: `approval` |
+  | no approval | the contract: `approval` |
+  | the PIOP named as its frame's verifier | the contract: the claim is not under `LEANPCS_VERIFIER` |
+  | a transfer sent to another pool with the same tree | the contract: the bound names the pool |
+  | a statement file missing, either or both | the chain: `a statement is not proven` |
+
+  A shield of `2^128` wei or more is refused by the contract and not tested: no account holds that much
+  ether, and the local chain keeps balances below it.

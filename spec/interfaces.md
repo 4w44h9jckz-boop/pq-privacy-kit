@@ -204,3 +204,9 @@ looking up the next 20 addresses of the channel. Six tests show what is refused:
 another key, a key list that changed while the guard pauses changes, a list that does not match its
 commitment, an announcement whose address was changed, a sweep before the claim and a classical spend
 after it; and a blob found again after it was pruned and delivered from elsewhere.
+
+## The pool run
+
+`examples/pool` uses the same crates and the pool's: Alice shields one ether to Bob, Bob pays Carol 0.6 of it,
+and Carol withdraws hers, each transfer with a leanPCS proof of the transfer and one of the approval in its
+frame transaction. `spec/pool.md` gives the contract, the figures, and the twelve refusals.

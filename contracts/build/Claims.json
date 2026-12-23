@@ -1,0 +1,19 @@
+{
+  "about": "Returns, as one word, whether this transaction proves the claim in its calldata under LEANPCS_VERIFIER (0x...12): HASCLAIM(LEANPCS_VERIFIER, 0, calldatasize) after copying the calldata to memory. Pool.sol calls it with STATICCALL.",
+  "listing": [
+    "CALLDATASIZE",
+    "PUSH1 0x00",
+    "PUSH1 0x00",
+    "CALLDATACOPY",
+    "CALLDATASIZE",
+    "PUSH1 0x00",
+    "PUSH20 0x0000000000000000000000000000000000000012",
+    "HASCLAIM",
+    "PUSH1 0x00",
+    "MSTORE",
+    "PUSH1 0x20",
+    "PUSH1 0x00",
+    "RETURN"
+  ],
+  "runtime": "0x366000600037366000730000000000000000000000000000000000000012b460005260206000f3"
+}

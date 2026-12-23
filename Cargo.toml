@@ -11,6 +11,7 @@ members = [
     "crates/wallet",
     "crates/pool",
     "examples/stealth",
+    "examples/pool",
     # Vendored: see vendor/README.md. Never edited by hand.
     "vendor/scheme3/crates/core",
     "vendor/scheme3/crates/ec",

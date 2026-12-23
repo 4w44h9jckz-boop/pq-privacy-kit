@@ -1,0 +1,22 @@
+[package]
+name = "pqkit-example-pool"
+version = "0.0.0"
+description = "The pool end to end on a local chain: a shield, a private transfer and a withdrawal, proved on leanPCS"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Only the kit's own crates: the example never reaches a vendored crate directly.
+[dependencies]
+pqkit-interfaces.workspace = true
+pqkit-keys.workspace = true
+pqkit-viewing.workspace = true
+pqkit-carrier.workspace = true
+pqkit-wallet.workspace = true
+pqkit-devchain.workspace = true
+pqkit-pool.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

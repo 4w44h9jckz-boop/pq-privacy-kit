@@ -2665,6 +2665,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "pqkit-example-pool"
+version = "0.0.0"
+dependencies = [
+ "pqkit-carrier",
+ "pqkit-devchain",
+ "pqkit-interfaces",
+ "pqkit-keys",
+ "pqkit-pool",
+ "pqkit-viewing",
+ "pqkit-wallet",
+ "zeroize",
+]
+
+[[package]]
 name = "pqkit-example-stealth"
 version = "0.0.0"
 dependencies = [

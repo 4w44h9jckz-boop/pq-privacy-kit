@@ -9,6 +9,29 @@ use sha3::{Digest, Keccak256};
 /// The text of the bound's label.
 pub const BOUND: &[u8] = b"pqkit/pool/bound/v1";
 
+const POOL_BUILD: &str = include_str!("../../../contracts/build/Pool.json");
+const CLAIMS_BUILD: &str = include_str!("../../../contracts/build/Claims.json");
+
+fn field(build: &str, name: &str) -> Vec<u8> {
+    let key = format!("\"{name}\": \"0x");
+    let at = build.find(&key).expect("a build file") + key.len();
+    let end = at + build[at..].find('"').expect("a string");
+    hex::decode(&build[at..end]).expect("hex")
+}
+
+/// The pool's creation code, as `contracts/build/Pool.json` records it (`tools/contracts.py` checks it
+/// against the source). Deploy it followed by [`constructor`].
+#[must_use]
+pub fn creation_code() -> Vec<u8> {
+    field(POOL_BUILD, "bytecode")
+}
+
+/// The code that answers `HASCLAIM` for the pool, as `contracts/build/Claims.json` records it.
+#[must_use]
+pub fn claims_code() -> Vec<u8> {
+    field(CLAIMS_BUILD, "runtime")
+}
+
 fn word(n: u128) -> Bytes32 {
     note::amount_word(n)
 }
@@ -213,6 +236,12 @@ mod tests {
         assert_eq!(number(&c[4..], 8 * 32), Some(16 * 32));
         assert_eq!(w(16), word(0));
         assert_eq!(c.len(), 4 + 17 * 32);
+    }
+
+    #[test]
+    fn the_builds_are_there() {
+        assert!(creation_code().len() > 1_000);
+        assert_eq!(claims_code()[..2], [0x36, 0x60]);
     }
 
     #[test]
