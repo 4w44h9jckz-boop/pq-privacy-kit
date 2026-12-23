@@ -7,7 +7,7 @@ use pqkit_interfaces::{
     proof::{ProofSystem, prove_private},
 };
 use pqkit_pool::{
-    prover::{Approvals, FRAME_BYTES, Transfers, split},
+    prover::{Approvals, FRAME_BYTES, Transfers, proven, split},
     statement::{SHAPES, Shape},
 };
 use std::time::Instant;
@@ -42,12 +42,13 @@ fn transfers_verify_and_are_bound_to_their_values_transaction_and_contract() {
         let t = Instant::now();
         let proof = prove_private(&system, &v.public, &v.witness, &tx).unwrap();
         let proving = t.elapsed();
-        let (frame, openings) = split(&proof).unwrap();
+        let (frame, file) = split(&proof).unwrap();
         assert_eq!(frame.len(), FRAME_BYTES);
+        assert_eq!(proven(file).map(|s| s.to_vec()), Some(frame[98..138].to_vec()), "the file proves the statement");
         eprintln!(
-            "{shape:?}: setup {setup:.1?}, proving {proving:.1?}, frame {} bytes, openings {:?} bytes",
+            "{shape:?}: setup {setup:.1?}, proving {proving:.1?}, frame {} bytes, statement file {} bytes",
             frame.len(),
-            openings.0.iter().map(Vec::len).collect::<Vec<_>>()
+            file.len()
         );
         assert!(system.verify(&v.public, &tx, &proof), "{}", v.name);
         assert_eq!(&frame[..98], &system.system().claim(&v.public.digest(), &v.bound)[..]);
@@ -95,6 +96,12 @@ fn approvals_verify_and_are_bound_to_their_auth_and_transaction() {
     let proof = prove_private(&approvals, &auth, &(msk, salt), &tx).unwrap();
     eprintln!("approval: proving {:.1?}, {} bytes with its openings", t.elapsed(), proof.len());
     assert!(approvals.verify(&auth, &tx, &proof));
+    let (frame, file) = split(&proof).unwrap();
+    assert_eq!(proven(file).map(|s| s.to_vec()), Some(frame[98..138].to_vec()));
+    for at in [0, 39, 44, 1000, file.len() / 2, file.len() - 1] {
+        assert_eq!(proven(&flip(file, at)), None, "a statement file with a bit flipped at {at}");
+    }
+    assert_eq!(proven(&file[..file.len() - 1]), None, "a statement file cut short");
     let mut other_auth = auth;
     other_auth[0] ^= 1;
     assert!(!approvals.verify(&other_auth, &tx, &proof), "another auth");

@@ -128,6 +128,20 @@ fn tx_param<W: InterpreterTypes, H: ?Sized>(mut c: InstructionContext<'_, H, W>)
     }
 }
 
+/// `MULFIELD(a, b)`, `a` on top: the product in `GF(2^192)` ([`crate::field`]), 10 gas. Allowed in the
+/// pure context.
+fn mul_field<W: InterpreterTypes, H: ?Sized>(mut c: InstructionContext<'_, H, W>) {
+    if !charge(&mut c, 10) {
+        return;
+    }
+    let Some([a, b]) = c.interpreter.stack.popn() else {
+        c.interpreter.halt(InstructionResult::StackUnderflow);
+        return;
+    };
+    let p = crate::field::mul_words(&a.to_be_bytes::<32>(), &b.to_be_bytes::<32>());
+    let _ = c.interpreter.stack.push(U256::from_be_bytes(p));
+}
+
 fn halt<W: InterpreterTypes, H: ?Sized>(c: InstructionContext<'_, H, W>) {
     c.interpreter.halt(InstructionResult::InvalidFEOpcode);
 }
@@ -209,6 +223,7 @@ pub(crate) fn call(
         .build_mainnet();
     evm.instruction.insert_instruction(0xb0, tx_param);
     evm.instruction.insert_instruction(0xb4, has_claim);
+    evm.instruction.insert_instruction(0x1f, mul_field);
     if pure {
         for &op in PURE_HALTS {
             evm.instruction.insert_instruction(op, halt);

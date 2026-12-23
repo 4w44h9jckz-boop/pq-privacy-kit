@@ -17,7 +17,7 @@ on the `PLAN` branch, which is never merged.
 | `crates/pir` | private lookups of key lists and channel payments, checked against a root |
 | `crates/carrier` | EIP-8141 frame transactions: the digest a key signs, and the bytes a wallet sends |
 | `crates/wallet` | the wallet's guard, its signers and its randomness |
-| `crates/devchain` | a local chain for tests: revm with EIP-8141's frame transactions, verifiers and blobs |
+| `crates/devchain` | a local chain for tests: revm with EIP-8141's frame transactions, verifiers and blobs, leanPCS proof frames and `MULFIELD` |
 | `examples/stealth` | Alice pays Bob and Carol on the local chain, and they find, claim and sweep every payment |
 | `profiles/` | which modules each protocol uses, and what that needs and gives |
 | `spec/interfaces.md` | how the modules fit together, and the pool's note |

@@ -1,9 +1,10 @@
 //! Proofs of the two statements on leanPCS (v5z, transcript `membership-v5d`), as leanPCS proof frames.
 //!
 //! A proof is the frame's data, 386 bytes (`claim ‖ statement ‖ transcript`, the claim
-//! `32 ‖ 64 ‖ piop ‖ y ‖ bound`), then the three openings that the block proves, each after its length
-//! as a big-endian `u32`. The frame goes on chain; the openings go to whoever aggregates the block.
-//! [`ProofSystem::verify`] checks both, as the PIOP contract and the block would.
+//! `32 ‖ 64 ‖ piop ‖ y ‖ bound`), then the statement's file: leanPCS's `statement_file`, the statement
+//! and each PCS claim with its opening. The frame goes on chain; the file goes to whoever aggregates the
+//! block, which [`proven`] stands for. [`ProofSystem::verify`] checks both, as the PIOP contract and the
+//! block would.
 //!
 //! The frame's key names the PIOP contract, and the transcript absorbs it: a proof is made for one
 //! contract address.
@@ -21,7 +22,7 @@ use quotient::v5z::{
     circuit::HalfCircuit,
     index::Index,
     prover,
-    verifier::{Openings, open, verify},
+    verifier::{open, verify},
 };
 
 /// The bytes of a frame's data.
@@ -85,15 +86,14 @@ impl LeanPcs {
         let pcs = evm::v5z::statement(&self.commitment, &p.commitments, &p.claims);
         let mut out = evm::v5z::frame(&st, &p.proof, &pcs).map_err(|_| Error::Unsatisfied)?;
         debug_assert_eq!(out.len(), FRAME_BYTES);
-        for o in &openings.0 {
-            out.extend(u32::try_from(o.len()).expect("under 4 GiB").to_be_bytes());
-            out.extend(o);
-        }
+        let opened: Vec<_> =
+            evm::v5z::pcs_claims(&self.commitment, &p.commitments, &p.claims).into_iter().zip(openings.0).collect();
+        out.extend(pcs_claim::lean_pcs::statement_file(&pcs, &opened));
         Ok(out)
     }
 
     fn verify(&self, y: &Bytes32, bound: &Bytes32, proof: &[u8]) -> bool {
-        let Some((frame, openings)) = split(proof) else {
+        let Some((frame, file)) = split(proof) else {
             return false;
         };
         let (claim, rest) = frame.split_at(CLAIM_BYTES);
@@ -106,24 +106,38 @@ impl LeanPcs {
             return false;
         };
         let pcs = evm::v5z::statement(&self.commitment, &commitments, &claims);
-        let opened: Vec<_> =
-            evm::v5z::pcs_claims(&self.commitment, &commitments, &claims).into_iter().zip(openings.0).collect();
-        pcs[..] == *statement && pcs_claim::lean_pcs::block_proves(&pcs, &opened)
+        pcs[..] == *statement && proven(file) == Some(pcs)
     }
 }
 
-/// A proof's frame data and its openings.
+/// A proof's frame data and its statement's file.
 #[must_use]
-pub fn split(proof: &[u8]) -> Option<(&[u8], Openings)> {
-    let (frame, mut rest) = proof.split_at_checked(FRAME_BYTES)?;
-    let mut take = || {
-        let (len, tail) = rest.split_first_chunk::<4>()?;
-        let (o, tail) = tail.split_at_checked(u32::from_be_bytes(*len) as usize)?;
-        rest = tail;
-        Some(o.to_vec())
-    };
-    let openings = Openings([take()?, take()?, take()?]);
-    rest.is_empty().then_some((frame, openings))
+pub fn split(proof: &[u8]) -> Option<(&[u8], &[u8])> {
+    proof.split_at_checked(FRAME_BYTES)
+}
+
+/// The statement a statement file proves: each PCS claim's opening verifies, and the claims hash to the
+/// statement. This is the PCS circuit of the leanPCS draft, which a block's aggregation proves, checked
+/// here directly. The file is leanPCS's `statement_file`: the statement, the number of claims, then each
+/// claim's bytes and its opening's, each after its length; numbers are little-endian `u32`.
+#[must_use]
+pub fn proven(file: &[u8]) -> Option<[u8; 40]> {
+    let (statement, mut rest) = file.split_first_chunk::<40>()?;
+    let count = u32::from_le_bytes(take(&mut rest, 4)?.try_into().ok()?) as usize;
+    let mut opened = Vec::with_capacity(count.min(16));
+    for _ in 0..count {
+        let n = u32::from_le_bytes(take(&mut rest, 4)?.try_into().ok()?) as usize;
+        let claim = pcs_claim::lean_pcs::PcsClaim::decode(take(&mut rest, n)?)?;
+        let n = u32::from_le_bytes(take(&mut rest, 4)?.try_into().ok()?) as usize;
+        opened.push((claim, take(&mut rest, n)?.to_vec()));
+    }
+    (rest.is_empty() && pcs_claim::lean_pcs::block_proves(statement, &opened)).then_some(*statement)
+}
+
+fn take<'a>(rest: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+    let (part, tail) = rest.split_at_checked(n)?;
+    *rest = tail;
+    Some(part)
 }
 
 /// Transfers of one shape.

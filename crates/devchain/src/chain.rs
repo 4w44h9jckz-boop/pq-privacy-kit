@@ -3,8 +3,9 @@ use crate::{
     blob,
     evm::{self, Block, Call, Frames},
     tx::{
-        APPROVE_EXECUTION, APPROVE_PAYMENT, APPROVE_SCOPE_MASK, ATOMIC_BATCH_FLAG, Address, DEFAULT_ACCOUNT,
-        ENTRY_POINT, FrameTx, LEANSPHINCS_VERIFIER, Mode, SECP256K1_VERIFIER, address_key, claim_length, resolve_claim,
+        APPROVE_EXECUTION, APPROVE_PAYMENT, APPROVE_SCOPE_MASK, ATOMIC_BATCH_FLAG, Address, COLD_ACCOUNT_ACCESS,
+        DEFAULT_ACCOUNT, ENTRY_POINT, FrameTx, LEANPCS_VERIFIER, LEANSPHINCS_VERIFIER, Mode, SECP256K1_VERIFIER,
+        address_key, claim_length, proof_start, resolve_claim,
     },
     verifiers,
 };
@@ -18,6 +19,10 @@ use std::{collections::HashMap, sync::Arc};
 /// A protocol verifier: its gas, and its check of `claim ‖ proof`. It may run contract code in the
 /// pure context through [`Chain::pure_call`].
 pub type Native = Arc<dyn Fn(&Chain, &[u8]) -> bool + Send + Sync>;
+
+/// The block's proof of leanPCS statements: the statement that one sidecar file proves, if it does. It
+/// stands for the PCS circuit that EIP-8288's aggregation proves; the chain does not know the PCS.
+pub type Pcs = Arc<dyn Fn(&[u8]) -> Option<[u8; 40]> + Send + Sync>;
 
 /// Why a transaction is not included.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -114,6 +119,7 @@ pub struct Chain {
     logs: Vec<Logged>,
     blobs: HashMap<[u8; 32], (u64, Vec<u8>)>,
     verifiers: Vec<(Address, u64, Native)>,
+    pcs: Option<Pcs>,
 }
 
 impl Chain {
@@ -129,10 +135,16 @@ impl Chain {
             logs: vec![],
             blobs: HashMap::new(),
             verifiers: vec![],
+            pcs: None,
         };
         c.add_verifier(SECP256K1_VERIFIER, 3_000, Arc::new(|_, i| verifiers::secp256k1(i)));
         c.add_verifier(LEANSPHINCS_VERIFIER, 23_500, Arc::new(|_, i| verifiers::leansphincs(i)));
         c
+    }
+
+    /// Turns on `LEANPCS_VERIFIER`, with `pcs` as the block's proof of statements.
+    pub fn set_pcs(&mut self, pcs: Pcs) {
+        self.pcs = Some(pcs);
     }
 
     /// Adds a protocol verifier at `address`, as another EIP would.
@@ -244,8 +256,18 @@ impl Chain {
     ///
     /// [`Invalid`] if the bytes are not a frame transaction, or as [`Self::submit_with_blobs`].
     pub fn submit_raw(&mut self, bytes: &[u8], blobs: &[Vec<u8>]) -> Result<Receipt, Invalid> {
+        self.submit_raw_with(bytes, blobs, &[])
+    }
+
+    /// [`Self::submit_raw`], with the statement files that prove its leanPCS statements, as the
+    /// sender's EIP-8288 wrapper brings them.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::submit_with`].
+    pub fn submit_raw_with(&mut self, bytes: &[u8], blobs: &[Vec<u8>], files: &[Vec<u8>]) -> Result<Receipt, Invalid> {
         let tx = FrameTx::decode(bytes).ok_or(Invalid("encoding"))?;
-        self.submit_with_blobs(&tx, blobs)
+        self.submit_with(&tx, blobs, files)
     }
 
     /// Includes `tx` in a block of its own, or says why it is invalid and changes nothing.
@@ -263,7 +285,25 @@ impl Chain {
     ///
     /// [`Invalid`] with the rule it breaks.
     pub fn submit_with_blobs(&mut self, tx: &FrameTx, blobs: &[Vec<u8>]) -> Result<Receipt, Invalid> {
+        self.submit_with(tx, blobs, &[])
+    }
+
+    /// Includes `tx` with its blobs and the statement files of its leanPCS proof frames. A statement that
+    /// no file proves keeps the transaction out, as a block with a false statement is invalid.
+    ///
+    /// # Errors
+    ///
+    /// [`Invalid`] with the rule it breaks.
+    pub fn submit_with(&mut self, tx: &FrameTx, blobs: &[Vec<u8>], files: &[Vec<u8>]) -> Result<Receipt, Invalid> {
         tx.check().map_err(Invalid)?;
+        let statements = tx.statements();
+        if !statements.is_empty() {
+            let pcs = self.pcs.as_ref().ok_or(Invalid("no leanPCS verifier on this chain"))?;
+            let proven: Vec<[u8; 40]> = files.iter().filter_map(|f| pcs(f)).collect();
+            if statements.iter().any(|s| !proven.contains(s)) {
+                return Err(Invalid("a statement is not proven"));
+            }
+        }
         if tx.chain_id != self.chain_id {
             return Err(Invalid("chain id"));
         }
@@ -300,7 +340,7 @@ impl Chain {
         };
         let hash = tx.hash().expect("hashed above");
         let executed: u64 = receipts.iter().map(|r| r.gas).sum();
-        let gas_used = (tx.intrinsic_gas() + executed).max(tx.floor_gas());
+        let gas_used = (tx.intrinsic_gas() + executed).max(tx.floor_gas()) + tx.dependency_gas();
         let fee = u128::from(gas_used) * (self.base_fee + tip / max_gas) + blob_fee;
         self.state.account(payer).balance += U256::from(max_cost - fee);
         let logs: Vec<Logged> = logs
@@ -325,6 +365,32 @@ impl Chain {
 
     fn native(&self, a: &Address) -> Option<&(Address, u64, Native)> {
         self.verifiers.iter().find(|v| v.0 == *a)
+    }
+
+    fn is_protocol_verifier(&self, a: &Address) -> bool {
+        self.native(a).is_some() || (*a == LEANPCS_VERIFIER && self.pcs.is_some())
+    }
+
+    /// The leanPCS draft's `leanpcs_verifier` on a proof frame's resolved input: the PIOP contract named in
+    /// the key, run in the pure context on the claim and the transcript, must return the statement. The
+    /// statement itself was proven before the run. `Ok` with the gas it spent.
+    fn leanpcs(&self, input: &[u8], gas: u64) -> Result<u64, u64> {
+        let end = proof_start(input).ok_or(0u64)?;
+        let piop: Address = input[2..22].try_into().expect("20 bytes");
+        let (statement, transcript) = (&input[end..end + 40], &input[end + 40..]);
+        let precompile = piop[..19] == [0; 19] && piop[19] <= 0x11;
+        let code = self.code(piop);
+        if precompile
+            || self.is_protocol_verifier(&piop)
+            || gas < COLD_ACCOUNT_ACCESS
+            || code.is_empty()
+            || code.starts_with(&[0xef, 0x01])
+        {
+            return Err(gas.min(COLD_ACCOUNT_ACCESS));
+        }
+        let call = self.pure_call(piop, &[&input[..end], transcript].concat(), gas - COLD_ACCOUNT_ACCESS);
+        let spent = COLD_ACCOUNT_ACCESS + call.gas;
+        if call.ok && call.output == statement { Ok(spent) } else { Err(spent) }
     }
 
     /// The frames, in order. On success: the frames' receipts, the payer, and the logs by frame.
@@ -354,7 +420,7 @@ impl Chain {
             } else {
                 let target = tx.target(f);
                 let entry = if f.mode == Mode::Proof {
-                    if self.native(&target).is_some() { 100 } else { 2_600 }
+                    if self.is_protocol_verifier(&target) { 100 } else { 2_600 }
                 } else if warm.contains(&target) {
                     100
                 } else {
@@ -415,6 +481,14 @@ impl Chain {
         let fail = |gas: u64| Err((gas, vec![]));
         let native = self.native(&target).cloned();
         match f.mode {
+            Mode::Proof if target == LEANPCS_VERIFIER && self.pcs.is_some() => {
+                let end = claim_length(&f.data).expect("checked");
+                let input = [resolve_claim(&f.data, h).expect("checked"), f.data[end..].to_vec()].concat();
+                match self.leanpcs(&input, f.gas - entry) {
+                    Ok(gas) => Ok((entry + gas, vec![])),
+                    Err(gas) => fail(entry + gas),
+                }
+            }
             Mode::Proof => {
                 let end = claim_length(&f.data).expect("checked");
                 let input = [resolve_claim(&f.data, h).expect("checked"), f.data[end..].to_vec()].concat();
@@ -427,7 +501,7 @@ impl Chain {
                 };
                 if holds { Ok((f.gas, vec![])) } else { fail(f.gas) }
             }
-            _ if native.is_some() => fail(f.gas),
+            _ if self.is_protocol_verifier(&target) => fail(f.gas),
             Mode::Verify => {
                 if self.state.has_code(target) {
                     // A contract that validates with APPROVE: not modelled here.

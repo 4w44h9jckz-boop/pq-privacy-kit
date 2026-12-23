@@ -2657,6 +2657,8 @@ dependencies = [
  "hex",
  "k256",
  "lean_sphincs",
+ "pqkit-interfaces",
+ "pqkit-pool",
  "revm",
  "sha2 0.10.9",
  "sha3 0.10.9",

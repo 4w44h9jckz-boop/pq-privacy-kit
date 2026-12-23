@@ -21,6 +21,7 @@ pub mod blob;
 pub mod chain;
 pub mod contracts;
 mod evm;
+pub mod field;
 pub mod rlp;
 pub mod tx;
 pub mod verifiers;

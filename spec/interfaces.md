@@ -170,7 +170,13 @@ checks both.
 
 `devchain` runs revm with the draft's rules around it: claims, the default account and its set-key call,
 the two native verifiers, `HASCLAIM` and `TXPARAM`, approval of payment, the intrinsic and floor gas,
-fees, atomic batches, blobs with KZG commitments and the time they are served. It deploys the vendored
+fees, atomic batches, blobs with KZG commitments and the time they are served. It runs the leanPCS draft's
+verifier when a test gives it one: a proof frame to `LEANPCS_VERIFIER` names a PIOP contract, which runs in
+the pure context on `claim ‖ transcript` and must return the frame's 40-byte statement; the transaction is
+valid only if a statement file proves every such statement, and it pays `PCS_GAS` (5,000) for each on top
+of its floor. `MULFIELD` (`0x1f`, the product in GF(2^192), 10 gas) is there for the PIOP contracts; the
+nine vectors of its draft are a test. A PIOP contract named as a proof frame's own verifier returns the
+statement and so holds, under its own address: a contract asks `HASCLAIM` for `LEANPCS_VERIFIER`. It deploys the vendored
 announcer and registry from their build output at their canonical addresses. It does not model state gas,
 `APPROVE` from contract code, `FRAMEDATALOAD`, `FRAMEDATACOPY`, `FRAMEPARAM`, `BLOBHASH`, delegation,
 vouching, or the exact gas of account access; its figures are the draft's rules applied to these

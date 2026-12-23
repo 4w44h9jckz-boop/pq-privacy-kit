@@ -77,10 +77,13 @@ A transfer takes `n · (3 + L) + m + 2 + D` permutations, `L` the levels and `D`
 ## The proofs
 
 A proof is a leanPCS proof frame's data, 386 bytes, `claim ‖ statement ‖ transcript` with the claim
-`32 ‖ 64 ‖ piop ‖ y ‖ bound`, then the three openings the block proves, each after its length as a big-endian
-`u32`. `y` is the digest or `auth`; `piop` the address of the circuit's PIOP contract, which the transcript
-absorbs, so a proof is for one contract. The frame goes on chain; the openings, about 1.5 MB, go to whoever
-aggregates the block (EIP-8288). A contract that trusts a proof looks for its claim with `HASCLAIM`.
+`32 ‖ 64 ‖ piop ‖ y ‖ bound`, then the statement's file: leanPCS's `statement_file`, the 40-byte statement,
+the number of PCS claims, then each claim and its opening, each after its length as a little-endian `u32`.
+`y` is the digest or `auth`; `piop` the address of the circuit's PIOP contract, which the transcript absorbs,
+so a proof is for one contract. The frame goes on chain; the file, about 1.5 MB for a transfer and 1.2 MB
+for an approval, goes to whoever aggregates the block (EIP-8288), and `prover::proven` checks it as the
+block's PCS circuit would. A contract that trusts a proof looks for its claim with `HASCLAIM` under
+`LEANPCS_VERIFIER`.
 
 **The bound** is the first 32 bytes of the digest the caller passes. It cannot be EIP-8141's signature hash
 of the transaction that carries the proof: that hash covers the frame's claim, and the claim holds the
@@ -114,7 +117,9 @@ does not prove (its `docs/membership/V5Z160.md`, §5).
   | a free authority in the approval | the prover's device, which knows `A` but not `msk` |
 
 - **Proofs.** Both shapes and the approval prove and verify, and a proof is refused for another transaction,
-  another output or nullifier, another shape, another contract, a flipped bit in the frame or an opening,
-  and a proof cut short or too long. A transfer's proof takes 7 s and about 3 GB on 4 vCPUs where leanPCS
+  another output or nullifier, another shape, another contract, a flipped bit in the frame or the file,
+  and a proof cut short or too long. `crates/devchain/tests/leanpcs.rs` sends an approval to the local
+  chain: its PIOP contract runs there, `HASCLAIM` sees the claim, and the chain refuses the transaction
+  without the file, with a changed file, transcript or bound, and with no leanPCS verifier. A transfer's proof takes 7 s and about 3 GB on 4 vCPUs where leanPCS
   can use the CPU's vector instructions (`-C target-cpu=native`), 70 s where it cannot; that test runs with
   `--ignored`, in its own CI job. The approval's takes 0.5 s and 4 s, and runs with every test.

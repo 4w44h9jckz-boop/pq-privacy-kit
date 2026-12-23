@@ -18,6 +18,8 @@ c-kzg = { version = "=2.1.8", default-features = false, features = ["ethereum_kz
 
 [dev-dependencies]
 hex = { workspace = true, features = ["std"] }
+pqkit-interfaces.workspace = true
+pqkit-pool.workspace = true
 
 [lints]
 workspace = true

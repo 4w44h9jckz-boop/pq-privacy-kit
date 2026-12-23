@@ -39,6 +39,20 @@ pub const SECP256K1_VERIFIER: Address = short(0x81a1);
 pub const LEANSPHINCS_VERIFIER: Address = short(0x81a3);
 /// `DEFAULT_ACCOUNT`, a provisional devnet address.
 pub const DEFAULT_ACCOUNT: Address = short(0x8141);
+/// The leanPCS draft's `LEANPCS_VERIFIER`, whose address the draft leaves open: leanPCS's own model's.
+pub const LEANPCS_VERIFIER: Address = short(0x12);
+/// The leanPCS draft's `PCS_GAS`: what each of its proof frames adds for the block's proof of its statement.
+pub const PCS_GAS: u64 = 5_000;
+/// The cold account access the leanPCS verifier charges for the PIOP contract.
+pub const COLD_ACCOUNT_ACCESS: u64 = 2_600;
+
+/// The leanPCS draft's `proof_start(data)`: where the statement starts, if the claim's key is 32, 52 or 60
+/// bytes and the 40 bytes of the statement follow.
+#[must_use]
+pub fn proof_start(data: &[u8]) -> Option<usize> {
+    let end = claim_length(data)?;
+    ([32, 52, 60].contains(&data[0]) && data.len() >= end + 40).then_some(end)
+}
 
 /// A frame's mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -197,6 +211,23 @@ impl FrameTx {
         proofs.filter_map(|f| Some((self.target(f), resolve_claim(&f.data, sig_hash_40)?))).collect()
     }
 
+    /// The statements of its leanPCS proof frames, which the block has to prove.
+    #[must_use]
+    pub fn statements(&self) -> Vec<[u8; 40]> {
+        self.frames
+            .iter()
+            .filter(|f| f.mode == Mode::Proof && f.target == Some(LEANPCS_VERIFIER))
+            .filter_map(|f| proof_start(&f.data).map(|end| f.data[end..end + 40].try_into().expect("40 bytes")))
+            .collect()
+    }
+
+    /// `PCS_GAS` for each leanPCS proof frame, beside the frames' gas and the floor.
+    #[must_use]
+    pub fn dependency_gas(&self) -> u64 {
+        PCS_GAS
+            * self.frames.iter().filter(|f| f.mode == Mode::Proof && f.target == Some(LEANPCS_VERIFIER)).count() as u64
+    }
+
     /// `proves_key(tx, verifier, key)`.
     #[must_use]
     pub fn proves_key(&self, sig_hash_40: &[u8; 40], verifier: &Address, key: &[u8]) -> bool {
@@ -232,6 +263,9 @@ impl FrameTx {
                     return Err("proof frame flags");
                 }
                 claim_length(&f.data).ok_or("claim")?;
+                if f.target == Some(LEANPCS_VERIFIER) {
+                    proof_start(&f.data).ok_or("leanPCS proof frame")?;
+                }
             } else if f.flags & !(APPROVE_SCOPE_MASK | ATOMIC_BATCH_FLAG) != 0 {
                 return Err("flags");
             }
@@ -408,7 +442,7 @@ impl FrameTx {
     pub fn max_gas(&self) -> u64 {
         let state: u64 = self.frames.iter().map(|f| f.state_gas).sum();
         let standard = self.intrinsic_gas() + self.frames.iter().map(|f| f.gas).sum::<u64>() + state;
-        standard.max(self.floor_gas() + state)
+        standard.max(self.floor_gas() + state) + self.dependency_gas()
     }
 }
 
