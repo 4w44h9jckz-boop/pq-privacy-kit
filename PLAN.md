@@ -9,7 +9,8 @@ blob form of a channel (Sections 2 and 6.2), records phases 2 and 3, and propose
 (Section 6.1). v2 separated who may spend from the pool's circuit, after the ethresear.ch post on private
 account abstraction (Section 5.1). v1 added a post-quantum pool shaped like Railgun. The owner's answers up
 to round 4 are in Section 11. What is still open is in Section 10, each item with a default. Kit code so
-far: interfaces, and viewing, spending, keys and lookups on the vendored code. `spikes/` on this branch
+far: interfaces, and viewing, spending, keys and lookups on the vendored code; a frame-transaction
+carrier, a local chain, and the stealth run of phase 4. `spikes/` on this branch
 holds the feasibility check behind Section 5.
 
 ## TL;DR
@@ -35,7 +36,9 @@ not live, so v0.1 runs on a local chain.
 
 **State.** Phases 0 to 3 are done: the repository is in git's SHA-1 format, the interfaces and
 profiles are written and tested (Section 4), the sources are vendored and checked by CI, and one wallet
-seed derives every key (Section 6). Phase 4, a stealth payment end to end, is next.
+seed derives every key (Section 6). Phase 4 is done: on a local chain with EIP-8141's frame transactions,
+Alice pays Bob three ways and Carol once, and both find, claim and sweep every payment through the kit
+alone. The pool's circuit, phase 5, is next.
 
 ## 1. Sources
 
@@ -371,7 +374,7 @@ Each vendored tree keeps its own `vectors/` directory, because scheme3 and schem
 | 1, **done** | interfaces and profiles, on paper | Section 4 settled; kit profiles for ERC-8441, a channel, the agile suites and the pool; draft profiles for Privacy Pools and Tornado-style | all four protocols' flows are written with the interfaces alone | a module has to name a protocol, or a flow needs a step no interface has |
 | 2, **done** | vendoring | `tools/vendor.py`, lock file, first patch, CI | the 190 tests pass from vendored copies, and an edited vendored file fails CI | a source cannot be composed without editing it by hand |
 | 3, **done** | keys | the key tree, label registry, capability types | every vendored vector still passes through the tree | an existing derivation cannot be a leaf of one tree |
-| 4 | stealth address, end to end | pay, pay again (channel memo), scan, claim (Row M), sweep, through the kit's interface only. On ERC-8441 first, then on the agile suites. The key list and the channel's payments read through private lookups; one payment in the blob form | the run passes on a chain with frame transactions | the example calls a vendored crate directly |
+| 4, **done** | stealth address, end to end | pay, pay again (channel memo), scan, claim (Row M), sweep, through the kit's interface only. On ERC-8441 first, then on the agile suites. The key list and the channel's payments read through private lookups; one payment in the blob form | the run passes on a chain with frame transactions | the example calls a vendored crate directly |
 | 5 | the pool's circuit | the two statements of Section 5.1 as a specification, vectors from an independent generator, the circuits, a prover crate | every vector passes, and a planted fault in each constraint is caught | a 2-in-2-out transfer needs more than 2^22 rows |
 | 6 | the pool, end to end | contracts for the tree, nullifiers, shield, transfer and unshield; notes delivered in the KEM envelope | Alice shields to Bob, Bob transfers to Carol, Carol unshields, on a local chain, and each contract check of Section 5 has a refusal test | a flow needs a classical key to keep funds or privacy safe |
 | 7 | aggregation and accounts | the `Carrier` forms; Row Z's claim as a proof frame; pinned bytecode and gas records | gas is reproduced by one `--check` command | the same authorization cannot move between carriers unchanged |
@@ -420,6 +423,37 @@ Publishing packages, opening pull requests in the source repositories, commissio
   messages, 6,772-byte signatures, 23,500 gas). The kit's `TxDigest` became 40 bytes.
 - **leanSPHINCS exists in Rust**, in leanPCS (`crates/upstream/lean_sphincs`). Row M uses it instead of
   scheme666's SLH-DSA stand-in. Key generation takes 1.3 s; one key signs at most 130,687 times.
+
+### Phase 4 record
+
+Done on 2026-12-23, `examples/stealth` at `77f5c06`. The example uses only the kit's crates; a test fails
+if it names any other. On `crates/devchain`, a local chain written from EIP-8141's master draft (revm
+27.1.0 with the draft's claims, default account, set-key call, both native verifiers, `HASCLAIM`,
+`TXPARAM`, payment approval, intrinsic and floor gas, fees, atomic batches, and blobs with KZG commitments):
+
+| step | gas | bytes sent |
+|---|---|---|
+| Bob registers a 1,634-byte ERC-8441 meta-address | 1,237,046 | 2,019 |
+| a payment and its announcement, opening a channel | 143,000 | 2,154 |
+| a payment on the channel, with a 1-byte announcement | 38,488 | 520 |
+| a payment with the ciphertext in a blob | 44,696 | 650 |
+| Carol registers a 31-byte commitment to her 2,865-byte key list | 44,378 | 384 |
+| a payment under the first suite Carol's list offers | 112,280 | 1,673 |
+| claiming an account with a leanSPHINCS key (set-key, proved by both keys) | 356,440 | 7,182 |
+| sweeping it | 344,744 | 6,983 |
+
+Of each claim and sweep, 325,056 gas is the floor of 48 gas per byte of the leanSPHINCS signature; the
+signature's size, not the verifier, sets the cost. Alice read Bob's meta-address and Carol's list by
+private lookup (on 7 rows: a 7.2 MB hint once, 104 bytes up, 4,060 down), and Bob found the channel's
+payment by looking up its next 20 addresses. Six refusal tests: a server that hands out another key, a
+list that changed while the guard pauses changes, a list that does not match its commitment, a changed
+announced address, a sweep before the claim and a classical spend after it; and a pruned blob found once
+delivered from elsewhere. `tools/contracts.py` checks that the vendored announcer and registry are what
+solc 0.8.30 makes of their source.
+
+The chain does not model state gas, `APPROVE` from contract code, `FRAMEDATALOAD`, `FRAMEDATACOPY`,
+`FRAMEPARAM`, `BLOBHASH`, delegation, vouching or the exact gas of account access. The carrier and the
+chain were written apart from the same draft, and every transaction of the run goes from one to the other.
 
 ### Phase 3 record
 
