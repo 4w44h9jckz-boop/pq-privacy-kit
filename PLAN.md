@@ -4,11 +4,13 @@
 > never opened as a pull request.** Code, profiles and vectors land on feature branches off
 > `main`.
 
-Status: **draft v2, 2026-12-23.** v2 separates who may spend from the pool's circuit, after the
-ethresear.ch post on private account abstraction (Section 5.1). v1 added a post-quantum pool shaped
-like Railgun. The owner's answers up to round 3 are in Section 11. What is still open
-is in Section 10, each item with a default. Kit code so far is interfaces only. `spikes/` on this branch holds
-the feasibility check behind Section 5.
+Status: **draft v3, 2026-12-23.** v3 adds private lookups for key lists and channel payments, and the
+blob form of a channel (Sections 2 and 6.2), records phases 2 and 3, and proposes rotation defaults
+(Section 6.1). v2 separated who may spend from the pool's circuit, after the ethresear.ch post on private
+account abstraction (Section 5.1). v1 added a post-quantum pool shaped like Railgun. The owner's answers up
+to round 4 are in Section 11. What is still open is in Section 10, each item with a default. Kit code so
+far: interfaces, and viewing, spending, keys and lookups on the vendored code. `spikes/` on this branch
+holds the feasibility check behind Section 5.
 
 ## TL;DR
 
@@ -31,8 +33,9 @@ the proof part (*checked here*, Section 5). A second proof of 0.23 s and the sam
 spend, so the device that proves the transfer does not need the spending key (Section 5.1). leanPCS is unreviewed and needs protocol changes that are
 not live, so v0.1 runs on a local chain.
 
-**State.** Phases 0 and 1 are done: the repository is in git's SHA-1 format, and the interfaces and
-profiles are written and tested (Section 4). Phase 2, vendoring, is next.
+**State.** Phases 0 to 3 are done: the repository is in git's SHA-1 format, the interfaces and
+profiles are written and tested (Section 4), the sources are vendored and checked by CI, and one wallet
+seed derives every key (Section 6). Phase 4, a stealth payment end to end, is next.
 
 ## 1. Sources
 
@@ -63,6 +66,7 @@ figure is quoted from the named repository and was not re-run.
 | **aggregation** | how do signatures and proofs reach the chain, and at what cost? | leanPCS proof frame on revm; EIP-8288 cost estimates (scheme666) | an interface; gas on a chain with frame transactions |
 | **keys** | how are keys derived, delegated, rotated, recovered and erased? | separate pieces in every repository | one key tree and one set of delegation rules |
 | **guard** (was "policy") | what does a wallet refuse, and when does it switch? | deny lists, canaries, pause rule (kem-agi); wallet rules (scheme666) | one place that holds both |
+| **retrieval** (added in v3) | how does a wallet read a key list or a channel's payments without saying whose? | nothing in the sources. ChalametPIR, a keyword PIR (BSD-3-Clause, a research prototype) | rows checked against a root; queries padded in number and time (Section 6.2) |
 
 ### Which protocol needs what
 
@@ -75,6 +79,7 @@ figure is quoted from the named repository and was not re-run.
 | proof | Row Z only | yes | yes | yes |
 | aggregation | signatures and claims | proofs | proofs | proofs |
 | keys | yes | yes | yes | note secrets only |
+| retrieval | key lists; a channel's payments | the receiver's key list; later the path of one's own note | as the pool | no |
 
 No single module is used the same way by all four. So the shared part is the interfaces, the key
 tree, the profile format and the tests, and no protocol has to take a module it does not need.
@@ -271,6 +276,59 @@ What the module has to provide:
 - **Erasure.** Which keys to delete and when, and the conflict with recovery: whatever a seed can
   restore, a thief of the seed can restore too.
 
+Done in phase 3 (`crates/keys`, `spec/interfaces.md`): the root is a 64-byte wallet seed, because
+scheme666 already derives Row M's and Row Z's roots from one. Every other module gets a leaf,
+`HKDF-SHA-256(salt "pqkit/keys/v1", seed, info = label)`, and starts where its own repository says its
+input comes from: scheme3's `keygen_seed`, kem-agi's `Receiver::from_seed`, and the pool's `msk`, `nk`
+and viewing keys, apart from the accounts'. The label registry lists 48 labels with where each is used.
+
+### 6.1 Rotation defaults (Q9)
+
+Proposed, with their cost, for the agile suites' key list:
+
+| choice | default | why, and what it costs |
+|---|---|---|
+| how long a key list lives | 1 year | renewing is a write of the 31-byte commitment, 129,593 gas, against 9,996,612 for the full entry (kem-agi, its local chain). The wallet renews 30 days before the end, and a sender's guard refuses a list past it |
+| how long a sender may cache it | 7 days | then it reads the list again through a private lookup, so a sender learns of a rotation within a week, and the server learns nothing new about whom it pays. A changed list goes through the guard's comparison with the last trusted one |
+| when an old viewing key may be deleted | 7 days after the new list is written, plus one day, once the scanner has passed that block and every payment found has its secret stored or swept | senders may pay the old list until their cache runs out. Before that, deleting it loses payments |
+
+A new list takes the next epoch: `info = label ‖ u32be(epoch)` for epochs from 1, and the label alone
+for epoch 0, which is the leaf as it is today. Deleting an old key protects against a stolen device, not
+a stolen seed, which derives every epoch again.
+
+**Recovery.** The seed restores every leaf, so every key list, every account found by scanning, and
+every pool note found with the pool's viewing keys. It does not restore a channel agreed in person; a
+channel opened by an ERC-8441 payment comes back by scanning that payment again, unless its blob was
+pruned (after about 18 days), in which case the sender has to deliver it again.
+
+### 6.2 Private lookups, channels and the blob form (added in v3)
+
+A sender has to read a receiver's key list, and a receiver has to read the payments of its channels.
+Asked of a public server, both questions say who pays whom. **Private lookups** (`crates/pir`) answer
+them with a keyword PIR: the server holds a table, the client asks for a key and learns its row or that
+there is none, and the server cannot tell which key was asked.
+
+- **Rows are checked.** Every row carries its path to a root that the client trusts from elsewhere:
+  its own node, or two servers that would both have to lie. A server can deny that a key exists but
+  cannot make up a value. With the commitment form of the registry entry, the list is also checked
+  against the receiver's on-chain commitment.
+- **Cost, *checked here*** (release build, 4 vCPUs, ChalametPIR 0.8.0): 16,384 rows of 1,634 bytes
+  need an 11.0 MB hint once, then 82 KB up and 6.2 KB down per query, 64 ms on the client and 8 ms on
+  the server. Building the table takes 64 s.
+- **Limits.** The server still sees how many queries arrive and when, so a wallet sends the same
+  number at fixed times. Lookups do not help a receiver find its own payments by viewing key: every
+  announcement has to be tried. They do help channels, because a receiver knows the addresses its
+  channels will pay next and can look those up.
+
+**Channels** (scheme5's pairwise memos) are a viewing module of their own (`viewing::channel`). An
+ERC-8441 payment can open one, and later payments on it are 1-byte memos found by address.
+
+**The blob form** moves ERC-8441 ciphertexts into a blob: the announcement keeps the ephemeral key, the
+blob's versioned hash and an index; 80 ciphertexts fit in one blob. It is a carriage, not a viewing
+module: the receiver reads the blob, puts the ciphertext back into the notification, and scans it as
+any other. Blobs are pruned after about 18 days, so a receiver that scans later needs the ciphertext
+from elsewhere.
+
 ## 7. Rules
 
 1. **Post-quantum status is stated per module.** No README, profile or package says a protocol
@@ -311,9 +369,9 @@ Each vendored tree keeps its own `vectors/` directory, because scheme3 and schem
 |---|---|---|---|---|
 | 0, **done** | setup (owner) | repository recreated as SHA-1, both branches moved | a test crate depends on the kit by git revision | — |
 | 1, **done** | interfaces and profiles, on paper | Section 4 settled; kit profiles for ERC-8441, a channel, the agile suites and the pool; draft profiles for Privacy Pools and Tornado-style | all four protocols' flows are written with the interfaces alone | a module has to name a protocol, or a flow needs a step no interface has |
-| 2 | vendoring | `tools/vendor.py`, lock file, first patch, CI | the 190 tests pass from vendored copies, and an edited vendored file fails CI | a source cannot be composed without editing it by hand |
-| 3 | keys | the key tree, label registry, capability types | every vendored vector still passes through the tree | an existing derivation cannot be a leaf of one tree |
-| 4 | stealth address, end to end | pay, pay again (channel memo), scan, claim (Row M), sweep, through the kit's interface only. On ERC-8441 first, then on the agile suites | the run passes on a chain with frame transactions | the example calls a vendored crate directly |
+| 2, **done** | vendoring | `tools/vendor.py`, lock file, first patch, CI | the 190 tests pass from vendored copies, and an edited vendored file fails CI | a source cannot be composed without editing it by hand |
+| 3, **done** | keys | the key tree, label registry, capability types | every vendored vector still passes through the tree | an existing derivation cannot be a leaf of one tree |
+| 4 | stealth address, end to end | pay, pay again (channel memo), scan, claim (Row M), sweep, through the kit's interface only. On ERC-8441 first, then on the agile suites. The key list and the channel's payments read through private lookups; one payment in the blob form | the run passes on a chain with frame transactions | the example calls a vendored crate directly |
 | 5 | the pool's circuit | the two statements of Section 5.1 as a specification, vectors from an independent generator, the circuits, a prover crate | every vector passes, and a planted fault in each constraint is caught | a 2-in-2-out transfer needs more than 2^22 rows |
 | 6 | the pool, end to end | contracts for the tree, nullifiers, shield, transfer and unshield; notes delivered in the KEM envelope | Alice shields to Bob, Bob transfers to Carol, Carol unshields, on a local chain, and each contract check of Section 5 has a refusal test | a flow needs a classical key to keep funds or privacy safe |
 | 7 | aggregation and accounts | the `Carrier` forms; Row Z's claim as a proof frame; pinned bytecode and gas records | gas is reproduced by one `--check` command | the same authorization cannot move between carriers unchanged |
@@ -353,6 +411,33 @@ them. Proving in a browser is not part of phase 8: whether leanPCS's prover runs
 
 Publishing packages, opening pull requests in the source repositories, commissioning a review, and contacting wallet and protocol teams.
 
+### What the drafts say now (read 2026-12-23)
+
+- **EIP-8141's master draft has proof frames and a set-key call.** Its signature hash is
+  `SHAKE256(0x06 ‖ rlp(tx with proofs elided), 40)`, 40 bytes, of which the transaction hash is the first
+  32. The default code installs a new key with `0x01 ‖ verifier ‖ key`, proved by the old key and the new
+  in the same transaction. It names a secp256k1 verifier and a leanSPHINCS verifier (40-byte keys and
+  messages, 6,772-byte signatures, 23,500 gas). The kit's `TxDigest` became 40 bytes.
+- **leanSPHINCS exists in Rust**, in leanPCS (`crates/upstream/lean_sphincs`). Row M uses it instead of
+  scheme666's SLH-DSA stand-in. Key generation takes 1.3 s; one key signs at most 130,687 times.
+
+### Phase 3 record
+
+Done on 2026-12-23, `crates/keys` at `93e8031`. Through the tree: scheme666's 4 Row M and 4 Row Z
+vectors from their wallet seeds, scheme3's V3-09 and scheme5's V5-10 from their key generation seeds,
+scheme3's `keygen_seed` pin under scheme 3's name, and the kit's leaves against `tools/vectors/keys.py`,
+which does not read the crates. The other vendored vectors start from keys the tree does not touch, and
+pass from the vendored copies. A test reads every source file and fails on a label missing from the
+registry, or on two labels where one is a prefix of the other. One label was renamed for it: Row M's
+leanSPHINCS label had been leanSPHINCS's own context string.
+
+### Phase 2 record
+
+Done on 2026-12-23, at `4fdc25b`. `vendor/lock.json` pins the four sources and the SHA-256 of 98 files;
+two numbered patches (scheme5 on scheme3's `kem`, and kem-agi's suites only). CI checks the lock, the
+patches and the profiles, runs every test from the vendored copies, and fails when a vendored file is
+edited. First green run: 51221009899.
+
 ### Phase 0 record
 
 Done on 2026-12-23. The owner recreated the upstream and the fork in SHA-1 format, with a new initial
@@ -365,7 +450,7 @@ test on the old SHA-256 repository fails with `unknown remote object format 'sha
 ## 10. Open questions
 
 Each has a default that applies if it is not answered. Answered and moved to Section 11: Q1 (D7),
-Q2 (D8), Q3 (D10), Q4 (D11), Q7 (D9), Q11 (D12).
+Q2 (D8), Q3 (D10), Q4 (D11), Q7 (D9), Q11 (D12), Q14 (D13).
 
 - **Q5. Which chain does v0.1 target?** Viewing and channels can use today's transaction types. Row
   M, Row Z, the pool's proof and aggregation need drafts that are not live. *Default:* mainnet rules
@@ -376,14 +461,11 @@ Q2 (D8), Q3 (D10), Q4 (D11), Q7 (D9), Q11 (D12).
   and the vendored `pqsa-*` crates are marked `publish = false`. *Default:* by git revision until
   their own repositories publish them.
 - **Q9. Which rotation defaults** (list lifetime, sender cache, deletion of old viewing keys)?
-  *Default:* phase 3 proposes numbers with their cost in public registry writes.
+  *Default:* the numbers of Section 6.1: 1 year, 7 days, and 8 days after rotation once scanned.
 - **Q10. Who integrates first after the examples?** *Default:* Kohaku, since kem-agi's KEM swap drill
   already ran in a fork of `kohaku-rs`.
 - **Q12. Which pool size?** *Default:* 2 inputs, 2 outputs, 4-ary trees of 2^20 leaves, and a new
   tree when one is full.
-- **Q14. Does the pool use a separate authority (Section 5.1)?** It costs one more proof (0.23 s and
-  29,704 gas). It brings back signing apart from proving, and prepares multisig, recovery and key
-  changes. *Default:* yes.
 - **Q15. Who pays the gas of a private transfer?** The account that sends it is public, so paying
   from one's own account links it. Railgun pays a broadcaster from an extra output. *Default:* the
   local chain of v0.1 uses a throwaway account, and phase 5 also sizes 2 inputs with 3 outputs
@@ -391,7 +473,9 @@ Q2 (D8), Q3 (D10), Q4 (D11), Q7 (D9), Q11 (D12).
 - **Q13. Which form of the agile-suites registry entry?** kem-agi measured 9,996,612 gas for a full
   2,825-byte entry against 129,593 for a 31-byte commitment, both on its local chain. With the
   commitment, the sender has to get the key list from somewhere else, and asking for it can reveal
-  who is about to be paid. *Default:* support both; phase 4 decides which one wallets use first.
+  who is about to be paid. A private lookup (Section 6.2) removes that, at 82 KB per query.
+  *Default:* support both; phase 4 runs the commitment with a private lookup, and decides which one
+  wallets use first.
 
 ## 11. Decisions
 
@@ -435,3 +519,11 @@ Round 3 (2026-12-23, repository owner):
   gives up that split and says so in the pool's profile and guide. *Later the same day:* Section 5.1
   gets the split back without a signature inside the circuit. The permission stands, but the design
   no longer needs it if Q14 is accepted.
+
+Round 4 (2026-12-23, repository owner):
+
+- **D13. The pool uses a separate authority proof** (Q14), as Section 5.1 describes: one more proof of
+  0.23 s and 29,704 gas, and the device that proves a transfer does not need the spending secret. D12's
+  permission is no longer needed.
+- **D14. The kit adds private lookups for key material, and adapters for pairwise channels and the blob
+  form** (Section 6.2). The same lookups read a channel's payments by address.
