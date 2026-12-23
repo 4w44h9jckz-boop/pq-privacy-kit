@@ -87,6 +87,8 @@ fn an_approval_fits_its_leanpcs_slot() {
     assert_eq!(auth, note::auth(&salt, &bob.prove().authority));
     let slot = Slot::leanpcs(piop, &auth, &bound, 60_000);
     assert_eq!((a.verifier.as_slice(), &a.public), (&LEANPCS_VERIFIER[..], &slot.public()));
+    // The claim leanPCS proves is the one the slot puts in its frame.
+    assert_eq!(approvals.system().claim(&auth, &bound), [&[32, 64][..], &slot.public()].concat());
     assert!(a.data.len() > LEANPCS_PROOF as usize);
     // The frame's claim and the data make the proof again.
     let proof = [approvals.system().claim(&auth, &bound), a.data.clone()].concat();

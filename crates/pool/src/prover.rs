@@ -1,8 +1,8 @@
 //! Proofs of the two statements on leanPCS (v5z, transcript `membership-v5d`), as leanPCS proof frames.
 //!
 //! A proof is the frame's data, 386 bytes (`claim ‖ statement ‖ transcript`, the claim
-//! `32 ‖ 64 ‖ piop ‖ y ‖ bound`), then the statement's file: leanPCS's `statement_file`, the statement
-//! and each PCS claim with its opening. The frame goes on chain; the file goes to whoever aggregates the
+//! `32 ‖ 64 ‖ piop ‖ 12 zero bytes ‖ y ‖ bound`), then the statement's file: leanPCS's `statement_file`,
+//! the statement and each PCS claim with its opening. The frame goes on chain; the file goes to whoever aggregates the
 //! block, which [`proven`] stands for. [`ProofSystem::verify`] checks both, as the PIOP contract and the
 //! block would.
 //!

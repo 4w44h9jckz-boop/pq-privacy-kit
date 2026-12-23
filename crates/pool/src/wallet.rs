@@ -219,8 +219,8 @@ impl Authority for OneSecret<'_> {
 }
 
 /// A leanPCS proof as the authorization its frame takes: verifier `LEANPCS_VERIFIER`, public values the
-/// claim's key and message (`piop`'s word, `y`, the bound), and data the frame's proof then the statement's
-/// file. `pqkit_carrier::frame::Slot::leanpcs` makes the slot it fits.
+/// claim's key and message (`piop`, 12 zero bytes, `y`, the bound), and data the frame's proof then the
+/// statement's file. `pqkit_carrier::frame::Slot::leanpcs` makes the slot it fits.
 ///
 /// # Errors
 ///
@@ -229,7 +229,7 @@ pub fn authorization(piop: [u8; 20], y: &Bytes32, tx: &TxDigest, proof: &[u8]) -
     let (frame, file) = split(proof).ok_or(Error::Malformed)?;
     Ok(Authorization {
         verifier: LEANPCS_VERIFIER.to_vec(),
-        public: [&note::address_word(&piop)[..], y, &tx.word()].concat(),
+        public: [&piop[..], &[0; 12], y, &tx.word()].concat(),
         tx: *tx,
         data: [&frame[98..], file].concat(),
     })

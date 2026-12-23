@@ -129,12 +129,13 @@ impl Slot {
     }
 
     /// A leanPCS proof frame: the PIOP contract at `piop` returns a statement for the public values `y`
-    /// proved for `bound`. `gas` covers the contract's run; the chain charges what it uses.
+    /// proved for `bound`. The key is the contract's address, then its 12-byte `piop_key`, zeros for
+    /// none. `gas` covers the contract's run; the chain charges what it uses.
     #[must_use]
     pub fn leanpcs(piop: Address, y: &[u8; 32], bound: &[u8; 32], gas: u64) -> Self {
         Self {
             verifier: LEANPCS_VERIFIER,
-            key: [&[0; 12][..], &piop].concat(),
+            key: [&piop[..], &[0; 12]].concat(),
             msg: [&y[..], bound].concat(),
             proof: LEANPCS_PROOF,
             gas,
@@ -376,7 +377,7 @@ mod tests {
         let mut c = call();
         let slot = Slot::leanpcs([5; 20], &[6; 32], &[7; 32], 50_000);
         assert_eq!(slot.claim().len(), 98);
-        assert_eq!(slot.claim()[..2], [32, 64]);
+        assert_eq!(slot.claim()[..22], [&[32, 64][..], &[5; 20]].concat());
         c.slots.insert(0, slot.clone());
         let d = FrameTx.digest(&c);
         let sig = Authorization {
