@@ -1,0 +1,98 @@
+{
+  "rows": {
+    "0x01": {
+      "name": "classical account",
+      "families": [
+        "pqsap/v1",
+        "pq-stealth/v1"
+      ],
+      "target": "account",
+      "key_is_a_point": true,
+      "authority": false,
+      "post_quantum": "no",
+      "needs": []
+    },
+    "0x03": {
+      "name": "account claimed by its first transaction",
+      "families": [
+        "pqsap/v1",
+        "pq-stealth/v1"
+      ],
+      "target": "account",
+      "key_is_a_point": true,
+      "authority": false,
+      "post_quantum": "after the first transaction",
+      "needs": [
+        "EIP-8141"
+      ]
+    },
+    "0xf5": {
+      "name": "account under an authority",
+      "families": [
+        "pqsap/v1"
+      ],
+      "target": "account",
+      "key_is_a_point": false,
+      "authority": true,
+      "post_quantum": "yes",
+      "needs": [
+        "EIP-8141"
+      ]
+    },
+    "0xf6": {
+      "name": "note in a set",
+      "families": [
+        "pqsap/v1"
+      ],
+      "target": "note",
+      "key_is_a_point": false,
+      "authority": true,
+      "post_quantum": "yes",
+      "needs": []
+    }
+  },
+  "systems": {
+    "leanpcs-v5z": {
+      "zero_knowledge": true,
+      "post_quantum": "yes",
+      "max_permutations": 35,
+      "needs": [
+        "EIP-8141",
+        "EIP-8288"
+      ],
+      "source": "leanEthereum/leanPCS at e4725d8, branch zk-with-basic-WHIR. Its README warns that it is unreviewed"
+    },
+    "leanvm": {
+      "zero_knowledge": false,
+      "post_quantum": "yes",
+      "max_permutations": null,
+      "needs": [
+        "EIP-8288"
+      ],
+      "source": "pq-stealth-scheme666-public at 9c794f9, docs/row-z.md: its proofs are not zero knowledge"
+    }
+  },
+  "authorities": {
+    "one-secret": {
+      "system": "leanpcs-v5z",
+      "permutations": 2,
+      "post_quantum": "yes"
+    }
+  },
+  "carriers": {
+    "inline": {
+      "needs": []
+    },
+    "frame": {
+      "needs": [
+        "EIP-8141"
+      ]
+    },
+    "proof-frame": {
+      "needs": [
+        "EIP-8141",
+        "EIP-8288"
+      ]
+    }
+  }
+}

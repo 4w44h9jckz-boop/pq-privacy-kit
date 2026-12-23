@@ -1,0 +1,28 @@
+{
+  "descriptor": "kit-profile/v1",
+  "profile": {
+    "name": "Stealth addresses over the agile KEM suites",
+    "delivery": "0xcd258336e4996030be837f058e36a036312acabfc6c0a64321fd1c07e747b041",
+    "spending": [
+      "0x03"
+    ],
+    "authority": null,
+    "sets": {},
+    "statements": [],
+    "carriers": [
+      "frame"
+    ]
+  },
+  "status": "v0.1, the default for new receivers",
+  "post_quantum": {
+    "viewing": "yes",
+    "spending": "after the first transaction",
+    "proof": "unused"
+  },
+  "needs": [
+    "EIP-8141"
+  ],
+  "notes": [
+    "A broken KEM is replaced by the receiver listing another suite. No new ERC or contract is needed."
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "descriptor": "kit-profile/v1",
+  "profile": {
+    "name": "Stealth addresses over ERC-8441",
+    "delivery": "0x1a836dcdae46fb45dfbfc1616400fa4f11d97671b155051168634d71a5cf46e1",
+    "spending": [
+      "0x03"
+    ],
+    "authority": null,
+    "sets": {},
+    "statements": [],
+    "carriers": [
+      "frame"
+    ]
+  },
+  "status": "v0.1, the first end-to-end run",
+  "post_quantum": {
+    "viewing": "yes",
+    "spending": "after the first transaction",
+    "proof": "unused"
+  },
+  "needs": [
+    "EIP-8141"
+  ],
+  "notes": [
+    "The viewing keys combine ML-KEM-1024 with secp256k1. Until its first transaction, an account is only as safe as the payment's secret: whoever knows that secret and has a quantum computer can spend it."
+  ]
+}

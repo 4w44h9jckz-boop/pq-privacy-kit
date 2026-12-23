@@ -1,0 +1,66 @@
+{
+  "descriptor": "kit-profile/v1",
+  "profile": {
+    "name": "A pool with an association set, like Privacy Pools",
+    "delivery": null,
+    "spending": [
+      "0xf6"
+    ],
+    "authority": "one-secret",
+    "sets": {
+      "notes": {
+        "hash": "keccak256",
+        "arity": 4,
+        "levels": 10
+      },
+      "list": {
+        "hash": "keccak256",
+        "arity": 4,
+        "levels": 10
+      }
+    },
+    "statements": [
+      {
+        "name": "withdraw",
+        "inputs": 1,
+        "outputs": 2,
+        "levels": {
+          "notes": 10,
+          "list": 10
+        },
+        "note_bytes": 160,
+        "system": "leanpcs-v5z",
+        "permutations": 32
+      },
+      {
+        "name": "leave in public",
+        "inputs": 1,
+        "outputs": 2,
+        "levels": {
+          "notes": 10
+        },
+        "note_bytes": 160,
+        "system": "leanpcs-v5z",
+        "permutations": 22
+      }
+    ],
+    "carriers": [
+      "proof-frame"
+    ]
+  },
+  "status": "draft, after v0.1",
+  "post_quantum": {
+    "viewing": "unused",
+    "spending": "yes",
+    "proof": "yes"
+  },
+  "needs": [
+    "EIP-8141",
+    "EIP-8288"
+  ],
+  "notes": [
+    "Written from general knowledge of the design, not checked against its contracts.",
+    "Each note carries the tag of the deposit it came from, so a note takes two permutations.",
+    "Paying someone else needs a delivery profile whose note also carries the tag."
+  ]
+}

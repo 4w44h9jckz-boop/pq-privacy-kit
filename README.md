@@ -1,1 +1,23 @@
 # pq-privacy-kit
+
+A development kit for making privacy protocols post-quantum, layer by layer: viewing, spending, membership
+and nullifiers, proofs, aggregation and key management. Stealth addresses, shielded pools like Railgun,
+Privacy Pools and Tornado-style pools use the same modules in different combinations.
+
+**Status: interfaces and profiles only.** There is no usable cryptography here yet, and nothing has been
+reviewed. The plan is on the `PLAN` branch, which is never merged.
+
+| path | content |
+|---|---|
+| `crates/interfaces` | the traits between the modules, with four protocol flows as tests |
+| `profiles/` | which modules each protocol uses, and what that needs and gives |
+| `spec/interfaces.md` | how the modules fit together, and the pool's note |
+| `spec/profiles.md` | the profile format and its rules |
+
+```bash
+cargo test
+```
+
+```bash
+python3 tools/check_profiles.py
+```

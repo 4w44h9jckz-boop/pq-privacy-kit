@@ -1,0 +1,48 @@
+{
+  "descriptor": "kit-profile/v1",
+  "profile": {
+    "name": "A fixed-amount pool, like Tornado Cash",
+    "delivery": null,
+    "spending": [
+      "0xf6"
+    ],
+    "authority": "one-secret",
+    "sets": {
+      "notes": {
+        "hash": "keccak256",
+        "arity": 4,
+        "levels": 10
+      }
+    },
+    "statements": [
+      {
+        "name": "withdraw",
+        "inputs": 1,
+        "outputs": 1,
+        "levels": {
+          "notes": 10
+        },
+        "note_bytes": 128,
+        "system": "leanpcs-v5z",
+        "permutations": 18
+      }
+    ],
+    "carriers": [
+      "proof-frame"
+    ]
+  },
+  "status": "draft, after v0.1",
+  "post_quantum": {
+    "viewing": "unused",
+    "spending": "yes",
+    "proof": "yes"
+  },
+  "needs": [
+    "EIP-8141",
+    "EIP-8288"
+  ],
+  "notes": [
+    "Written from general knowledge of the design, not checked against its contracts.",
+    "The depositor makes the note's secret and keeps it, so nothing is delivered."
+  ]
+}

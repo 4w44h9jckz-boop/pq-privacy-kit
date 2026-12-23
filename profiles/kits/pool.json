@@ -1,0 +1,48 @@
+{
+  "descriptor": "kit-profile/v1",
+  "profile": {
+    "name": "A shielded pool shaped like Railgun",
+    "delivery": "0x87b2022371775e6e78d6d8e629750b1b91e4c932ba852676974c0a5a98e80af7",
+    "spending": [
+      "0xf6"
+    ],
+    "authority": "one-secret",
+    "sets": {
+      "notes": {
+        "hash": "keccak256",
+        "arity": 4,
+        "levels": 10
+      }
+    },
+    "statements": [
+      {
+        "name": "transfer",
+        "inputs": 2,
+        "outputs": 2,
+        "levels": {
+          "notes": 10
+        },
+        "note_bytes": 128,
+        "system": "leanpcs-v5z",
+        "permutations": 32
+      }
+    ],
+    "carriers": [
+      "proof-frame"
+    ]
+  },
+  "status": "v0.1, on a local chain only",
+  "post_quantum": {
+    "viewing": "yes",
+    "spending": "yes",
+    "proof": "yes"
+  },
+  "needs": [
+    "EIP-8141",
+    "EIP-8288"
+  ],
+  "notes": [
+    "A withdrawal is a transfer whose last output names an address. A shield needs no proof.",
+    "The device that proves a transfer learns the notes it spends. It cannot spend them without the authority's approval."
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "descriptor": "kit-profile/v1",
+  "profile": {
+    "name": "Stealth addresses, repeated payments on a channel",
+    "delivery": "0x1b34d6322d08035f1f4e04682f2aa483fe15a540036f5f1238dc3eb54599d812",
+    "spending": [
+      "0x03"
+    ],
+    "authority": null,
+    "sets": {},
+    "statements": [],
+    "carriers": [
+      "frame"
+    ]
+  },
+  "status": "v0.1",
+  "post_quantum": {
+    "viewing": "yes",
+    "spending": "after the first transaction",
+    "proof": "unused"
+  },
+  "needs": [
+    "EIP-8141"
+  ],
+  "notes": [
+    "The first payment opens the channel under ERC-8441. Later payments add one byte of notification and use no KEM."
+  ]
+}
