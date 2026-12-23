@@ -5,7 +5,7 @@
 > `main`.
 
 Status: **draft v1, 2026-12-23.** v1 adds a post-quantum pool shaped like Railgun to the first
-release (Section 5) and records the owner's second round of answers (Section 11). What is still open
+release (Section 5) and records the owner's answers up to round 3 (Section 11). What is still open
 is in Section 10, each item with a default. No kit code exists yet. `spikes/` on this branch holds
 the feasibility check behind Section 5.
 
@@ -323,7 +323,7 @@ test on the old SHA-256 repository fails with `unknown remote object format 'sha
 ## 10. Open questions
 
 Each has a default that applies if it is not answered. Answered and moved to Section 11: Q1 (D7),
-Q2 (D8), Q3 (D10), Q4 (D11), Q7 (D9).
+Q2 (D8), Q3 (D10), Q4 (D11), Q7 (D9), Q11 (D12).
 
 - **Q5. Which chain does v0.1 target?** Viewing and channels can use today's transaction types. Row
   M, Row Z, the pool's proof and aggregation need drafts that are not live. *Default:* mainnet rules
@@ -337,11 +337,6 @@ Q2 (D8), Q3 (D10), Q4 (D11), Q7 (D9).
   *Default:* phase 3 proposes numbers with their cost in public registry writes.
 - **Q10. Who integrates first after the examples?** *Default:* Kohaku, since kem-agi's KEM swap drill
   already ran in a fork of `kohaku-rs`.
-- **Q11. May the prover hold the pool's spend secret?** In Railgun a hardware wallet signs and
-  another device proves. With a hash-based secret, whoever proves can spend. Checking a hash-based
-  signature inside the circuit would keep the split, but probably does not fit in 2^22 rows next to
-  the Merkle paths. *Default:* the prover holds the secret in v0.1, stated as a limit; phase 5 sizes
-  the alternative.
 - **Q12. Which pool size?** *Default:* 2 inputs, 2 outputs, 4-ary trees of 2^20 leaves, and a new
   tree when one is full.
 - **Q13. Which form of the agile-suites registry entry?** kem-agi measured 9,996,612 gas for a full
@@ -363,8 +358,8 @@ Round 1 (2026-12-23, repository owner):
   conformance kit.
 - **D6. This plan lives on the `PLAN` branch and is never merged.**
 
-Round 2 (2026-12-23, repository owner). For D7 and D8 the owner asked which option is best; they
-record the recommendation and stand unless the owner changes them:
+Round 2 (2026-12-23, repository owner). For D7 and D8 the owner asked which option is best, got the
+recommendation below and confirmed it:
 
 - **D7. One wallet SDK, and it lives in this kit** (Q1). kem-agi's own rule is that it holds KEM
   agility only, while an SDK also needs spending, pool and key code. Two SDKs would give wallets two
@@ -383,3 +378,10 @@ record the recommendation and stand unless the owner changes them:
 - **D11. v0.1 also upgrades the pool's circuit** (Q4). It has to resemble Railgun, with the Merkle
   proof as the main part. The kit writes its own circuit and contracts (Section 5). This changes D4:
   the second protocol is a Railgun-like pool, not Railgun's deployed contracts.
+
+Round 3 (2026-12-23, repository owner):
+
+- **D12. The device that proves may hold the pool's spend secret** (Q11). In Railgun a hardware
+  wallet signs and another device proves. With a hash-based secret, whoever proves can spend, so v0.1
+  gives up that split and says so in the pool's profile and guide. Phase 5 still sizes the
+  alternative, a hash-based signature checked inside the circuit.
