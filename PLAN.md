@@ -319,12 +319,13 @@ The steps for the owner, rehearsed on a fresh clone up to the push:
 1. Rename the current upstream and fork, for example to `pq-privacy-kit-old`.
 2. Create the new upstream **empty**: no README, no licence, and SHA-1 as the object format. The
    format cannot be changed later.
-3. Move both branches with the commands below, `OWNER` being the upstream's owner.
+3. Move both branches with the commands below. `FORK` is the fork's owner and `UPSTREAM` the
+   upstream's. Clone the old **fork**: the old upstream has no `PLAN` branch.
 4. Fork it with **all branches**, not only the default one, so that `PLAN` comes along.
 5. Delete the old repositories once the new one is checked.
 
 ```bash
-git clone https://github.com/OWNER/pq-privacy-kit-old kit-old
+git clone https://github.com/FORK/pq-privacy-kit-old kit-old
 ```
 
 ```bash
@@ -340,7 +341,7 @@ git -C kit-old fast-export --signed-tags=strip main PLAN | git -C kit-new fast-i
 ```
 
 ```bash
-git -C kit-new push https://github.com/OWNER/pq-privacy-kit main PLAN
+git -C kit-new push https://github.com/UPSTREAM/pq-privacy-kit main PLAN
 ```
 
 Commit hashes change and commit signatures are dropped. Contents, authors and dates stay.
