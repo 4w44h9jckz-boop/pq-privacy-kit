@@ -95,14 +95,66 @@ Keccak permutations, where `N` is 1 for this note and 2 for a note with a tag, a
   caller supplies them.
 - **The policy form of an authority.** The trait allows it and a test replaces a policy's keys without
   touching the note. No real program exists yet.
-- **Labels.** `keys::collision` finds two that clash. Phase 3 lists all labels of the vendored code.
 
-## What the adapters will meet
+## The modules on the vendored code
 
-- scheme5's scanner finds a memo and moves its window in one call. The adapter has to run it on a copy for
-  `candidates` and again for `confirm`.
-- scheme666 builds the claim transaction and signs it in one call. The interface wants the digest first, so
-  that a carrier decides the format.
-- kem-agi's wallet binds a note to `address(spend_pk + tweak·G)`. `profiles/delivery/account-agile.json`
-  binds it to the paid address, which is the same value for the rows in use and also works for a key that is
-  not a curve point.
+| module | crate | from | notes |
+|---|---|---|---|
+| `Viewing` for ERC-8441 | `viewing::hybrid` | scheme3 | byte for byte the vendored `open`; opens a channel when the payment carries one |
+| `Viewing` for a channel | `viewing::channel` | scheme5 | `candidates` runs the scanner on a copy, `confirm` on the real one |
+| `Viewing` for the agile suites | `viewing::suites` | kem-agi | byte for byte the vendored `send`; the key list may list Row M (`0x03`) |
+| blob form | `viewing::blob` | scheme5 | not a module: it moves ERC-8441 ciphertexts into a blob and back |
+| `Spending`, `Account` | `spending` | scheme3, scheme666 | `Eoa` pays an address; `Claimed` is Row M with leanSPHINCS |
+| `KeyTree` | `keys` | all | below |
+| `PrivateLookup` | `pir` | ChalametPIR | below |
+
+What the adapters met:
+
+- scheme5's scanner finds a memo and moves its window in one call. `candidates` runs it on a copy.
+- scheme666 builds the claim transaction and signs it in one call, under its own model of frame
+  transactions. The kit signs the digest that EIP-8141 gives instead, so a carrier decides the format.
+- kem-agi's wallet binds a note to `address(spend_pk + tweak·G)`. The kit binds it to the paid address,
+  which is the same value for these rows and also works for a key that is not a curve point.
+
+## A transaction digest is 40 bytes
+
+EIP-8141's signature hash is `SHAKE256(0x06 ‖ rlp(tx with proofs elided), 40)`, and its transaction hash is
+the first 32 bytes. `TxDigest` holds the 40 bytes. A leanSPHINCS key signs all 40, and secp256k1 signs the
+first 32, as the draft's verifiers take them. A claimed account installs its key with the default code's
+set-key call: `0x01 ‖ verifier ‖ public key`, proved in the same transaction by the old key and the new.
+
+## Keys
+
+One 64-byte wallet seed, as BIP-39 gives. scheme666 already derives Row M's and Row Z's roots from it.
+Every other module gets a leaf, `HKDF-SHA-256(salt = "pqkit/keys/v1", ikm = seed, info = label, 32)`, and
+starts where its own repository says its input comes from the wallet:
+
+| leaf | then | gives |
+|---|---|---|
+| `pqkit/keys/erc8441-master/v1` | scheme3's `keygen_seed(·, 3, name, j, 128)` and `keygen` | meta-address, tracking key, spending key |
+| `pqkit/keys/agile-seed/v1` | kem-agi's `Receiver::from_seed` | a key list with Row M and `0x01` under one key |
+| `pqkit/keys/pool-msk/v1` | | the pool's authority |
+| `pqkit/keys/pool-nk/v1` | | the pool's nullifying key |
+| `pqkit/keys/pool-view/v1` | kem-agi's `Receiver::from_seed` | the pool's viewing keys, apart from the accounts' |
+
+The vendored vectors pass through the tree: scheme666's rows from their wallet seeds, scheme3's V3-09 and
+scheme5's V5-10 from their key generation seeds. `tools/vectors/keys.py` computes the leaves without the
+crates. `keys::labels::ALL` lists every label with where it is used; a test reads all sources and fails on a
+label that is not listed, and on two labels where one is a prefix of the other.
+
+## Private lookups
+
+A sender reads a receiver's key list, and a receiver reads the payments of its channels, without telling
+the server which. The server holds a table; the client asks for a key and learns its row or that there is
+none. Every row carries its path to a root that the client trusts from elsewhere, so a server that lies
+can deny that a key exists but cannot make up a value.
+
+| | 16,384 rows of 1,634 bytes |
+|---|---|
+| download once | 11.0 MB hint, 68 B filter |
+| a query | 82 KB up, 6.2 KB down, 64 ms on the client, 8 ms on the server |
+| setup | 64 s for the server |
+
+The server still sees how many queries come and when, so a wallet sends the same number at fixed times.
+Lookups do not help to find payments to oneself: every announcement has to be tried with the viewing key.
+ChalametPIR calls itself a research prototype.

@@ -14,7 +14,8 @@ use alloc::vec::Vec;
 pub struct Notification {
     /// What was paid, as the chain shows it: an address, or a note's commitment.
     pub target: Vec<u8>,
-    /// The bytes of each part, in the order of the delivery profile's `notification`.
+    /// The byte strings it carries, in the order in which the delivery profile's `notification` lists
+    /// them. An announcement of a payment to an account carries two: the ciphertext, then the metadata.
     pub parts: Vec<Vec<u8>>,
 }
 

@@ -15,6 +15,7 @@
 //! | [`proof`] | which statement is proved, by which system? |
 //! | [`carrier`] | how do signatures and proofs reach the chain? |
 //! | [`keys`] | who holds which key? |
+//! | [`retrieval`] | how is a public row read without saying which? |
 //! | [`guard`] | what does a wallet refuse? |
 //!
 //! [`pay`] joins viewing and spending into the two operations a wallet calls.
@@ -28,6 +29,7 @@ pub mod keys;
 pub mod membership;
 pub mod pay;
 pub mod proof;
+pub mod retrieval;
 pub mod spending;
 pub mod viewing;
 
@@ -72,9 +74,30 @@ impl Secret {
     }
 }
 
-/// The hash of the transaction that an authorization or a proof is bound to.
+/// The hash that an authorization or a proof is bound to: 40 bytes, as EIP-8141 defines a
+/// transaction's signature hash. Its hash-based verifier signs all 40.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct TxDigest(pub Bytes32);
+pub struct TxDigest(pub [u8; 40]);
+
+impl TxDigest {
+    /// The first 32 bytes, for verifiers whose messages are one word. EIP-8141 cuts its hash the same
+    /// way.
+    #[must_use]
+    pub fn word(&self) -> Bytes32 {
+        let mut out = [0; 32];
+        out.copy_from_slice(&self.0[..32]);
+        out
+    }
+}
+
+/// A 32-byte digest, with 8 zero bytes after it, where a protocol binds its proofs to a hash of its own.
+impl From<Bytes32> for TxDigest {
+    fn from(word: Bytes32) -> Self {
+        let mut out = [0; 40];
+        out[..32].copy_from_slice(&word);
+        Self(out)
+    }
+}
 
 /// A source of fresh randomness, given by the caller. It must be cryptographically secure.
 pub trait Random {

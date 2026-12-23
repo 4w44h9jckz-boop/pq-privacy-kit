@@ -1,0 +1,29 @@
+[package]
+name = "pqkit-keys"
+version = "0.0.0"
+description = "One wallet seed for every module: the existing derivations as leaves, a label registry, capability types"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pqkit-interfaces.workspace = true
+pqkit-viewing.workspace = true
+pqkit-spending.workspace = true
+pqsa-core.workspace = true
+pqsa-ec.workspace = true
+pqsa-channel.workspace = true
+pqsa-per-payment.workspace = true
+pqsa-spending.workspace = true
+pqsap-wallet.workspace = true
+hkdf.workspace = true
+sha2.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

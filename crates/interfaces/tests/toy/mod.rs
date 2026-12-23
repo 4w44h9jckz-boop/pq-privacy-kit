@@ -578,7 +578,7 @@ pub enum Carry {
 impl Carrier for Carry {
     type Call = Vec<u8>;
     fn digest(&self, call: &Vec<u8>) -> TxDigest {
-        TxDigest(h(&[b"tx", call]))
+        TxDigest::from(h(&[b"tx", call]))
     }
     fn package(&self, call: &Vec<u8>, a: &[Authorization]) -> Result<Vec<u8>, Error> {
         if a.iter().any(|a| a.tx != self.digest(call)) {

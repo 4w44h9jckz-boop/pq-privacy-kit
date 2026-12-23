@@ -1,0 +1,26 @@
+[package]
+name = "pqkit-viewing"
+version = "0.0.0"
+description = "Delivery modules: ERC-8441, the pairwise channel and the agile KEM suites, behind one trait"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pqkit-interfaces.workspace = true
+pqsa-core.workspace = true
+pqsa-ec.workspace = true
+pqsa-kem.workspace = true
+pqsa-channel.workspace = true
+pqsap-wallet.workspace = true
+k256.workspace = true
+sha3.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

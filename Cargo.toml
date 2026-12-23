@@ -2,6 +2,10 @@
 resolver = "3"
 members = [
     "crates/interfaces",
+    "crates/viewing",
+    "crates/spending",
+    "crates/pir",
+    "crates/keys",
     # Vendored: see vendor/README.md. Never edited by hand.
     "vendor/scheme3/crates/core",
     "vendor/scheme3/crates/ec",
@@ -44,6 +48,13 @@ kem-ct = { path = "vendor/kem-agi/spec/kem/rust" }
 pqsap-wallet = { path = "vendor/kem-agi/wallet" }
 
 pqkit-interfaces = { path = "crates/interfaces" }
+pqkit-viewing = { path = "crates/viewing" }
+pqkit-spending = { path = "crates/spending" }
+pqkit-keys = { path = "crates/keys" }
+pqkit-pir = { path = "crates/pir" }
+
+# leanPCS (MIT or Apache-2.0), which its authors call unreviewed. Only the pinned commit is used.
+lean_sphincs = { git = "https://github.com/leanEthereum/leanPCS", rev = "e4725d84acf98c2667eb22498e2107ae2a49406f" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

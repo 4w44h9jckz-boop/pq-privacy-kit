@@ -1,0 +1,20 @@
+[package]
+name = "pqkit-pir"
+version = "0.0.0"
+description = "Private lookups of receivers' keys and of channel payments, over ChalametPIR, with rows checked against a root"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pqkit-interfaces.workspace = true
+# ChalametPIR (BSD-3-Clause): keyword PIR from FrodoPIR and a binary fuse filter, LWE with 128-bit
+# security. Its authors call it a research prototype.
+chalametpir_client = "=0.8.0"
+chalametpir_server = { version = "=0.8.0", default-features = false }
+chalametpir_common = "=0.8.0"
+sha3.workspace = true
+
+[lints]
+workspace = true

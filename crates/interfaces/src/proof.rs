@@ -18,7 +18,7 @@
 //!     fn verify(&self, _: &(), _: &TxDigest, _: &[u8]) -> bool { true }
 //! }
 //! // `SoundOnly` does not implement `ZeroKnowledge`.
-//! prove_private::<S, _>(&SoundOnly, &(), &(), &TxDigest([0; 32]));
+//! prove_private::<S, _>(&SoundOnly, &(), &(), &TxDigest([0; 40]));
 //! ```
 use crate::{Error, TxDigest};
 use alloc::vec::Vec;

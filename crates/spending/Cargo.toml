@@ -1,0 +1,24 @@
+[package]
+name = "pqkit-spending"
+version = "0.0.0"
+description = "Spending rows for accounts: a secp256k1 one-time account, and one that installs a leanSPHINCS key in its first transaction"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+pqkit-interfaces.workspace = true
+pqsa-core.workspace = true
+pqsa-ec.workspace = true
+pqsa-channel.workspace = true
+pqsa-spending.workspace = true
+lean_sphincs.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+hex.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

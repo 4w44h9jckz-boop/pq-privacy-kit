@@ -198,7 +198,7 @@ fn stealth_address_under_an_authority_needs_no_claim() {
         let f = scan(&Suites, &AuthorityAccount, &bob.scan(), &a, &mut (), &n).unwrap();
         let s = f.candidate.as_ref();
         assert_eq!(AuthorityAccount.installs(&bob.msk, s), Ok(None));
-        let tx = TxDigest([i as u8; 32]);
+        let tx = TxDigest([i as u8; 40]);
         let auth = AuthorityAccount.spend(&bob.msk, s, &tx).unwrap();
         assert!(approves(&auth[0], &tx));
         accounts.push((f.target, auth[0].public.clone()));

@@ -44,8 +44,8 @@ pub trait Account: Spending {
     /// The key that moves the funds. A scanner never holds it.
     type Root;
 
-    /// The key that the account's first transaction installs, or [`None`] if the account can spend
-    /// at once.
+    /// What the account's first transaction installs, or [`None`] if the account can spend at once:
+    /// the verifier, then the public key, as the chain stores them.
     ///
     /// # Errors
     ///
