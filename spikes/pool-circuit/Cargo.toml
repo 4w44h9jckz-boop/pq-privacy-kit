@@ -1,0 +1,23 @@
+# Feasibility check for PLAN.md Section 5: a Railgun-shaped transfer on leanPCS. Not kit code.
+[workspace]
+
+[package]
+name = "pool-circuit-spike"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+# leanPCS (MIT OR Apache-2.0), branch zk-with-basic-WHIR on 2026-12-23. Its README warns that it is unreviewed.
+[dependencies]
+quotient = { git = "https://github.com/leanEthereum/leanPCS", rev = "e4725d84acf98c2667eb22498e2107ae2a49406f" }
+evm = { git = "https://github.com/leanEthereum/leanPCS", rev = "e4725d84acf98c2667eb22498e2107ae2a49406f" }
+evm_link = { git = "https://github.com/leanEthereum/leanPCS", rev = "e4725d84acf98c2667eb22498e2107ae2a49406f", features = ["machine"] }
+pcs_claim = { git = "https://github.com/leanEthereum/leanPCS", rev = "e4725d84acf98c2667eb22498e2107ae2a49406f" }
+prover_alloc = { git = "https://github.com/leanEthereum/leanPCS", rev = "e4725d84acf98c2667eb22498e2107ae2a49406f" }
+revm = { version = "27.1.0", default-features = false, features = ["std"] }
+sha3 = "0.10"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4

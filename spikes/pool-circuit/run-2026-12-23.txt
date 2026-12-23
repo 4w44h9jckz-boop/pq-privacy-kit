@@ -1,0 +1,20 @@
+# cargo run --release -- prove, 2026-12-23, 4 vCPUs, leanPCS e4725d8
+in out arity levels leaves perms rows fits2^22
+1 2 2 16 2^16 25 2855345 true
+2 2 2 16 2^16 44 5026674 false
+1 2 2 32 2^32 41 4685745 false
+1 2 4 8 2^16 17 1968961 true
+2 2 4 8 2^16 28 3253906 true
+2 2 4 10 2^20 32 3725914 true
+2 2 4 12 2^24 36 4197922 false
+1 2 4 16 2^32 25 2912977 true
+2 2 4 16 2^32 44 5141938 false
+2 3 4 10 2^20 33 3840782 true
+honest digest equals the contract's: true
+outputs exceeding inputs by 1 refused: true
+another spend secret refused: true
+a note outside the tree refused: true
+setup 0.7s, threads 4, padding rows 939894
+run 0: prove 3.09s verified true block_proves true evm true frame 386B gas 29704 | other tx refused true
+run 1: prove 3.07s verified true block_proves true evm true frame 386B gas 29704 | other tx refused true
+run 2: prove 3.07s verified true block_proves true evm true frame 386B gas 29704 | other tx refused true
