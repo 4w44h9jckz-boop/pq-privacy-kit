@@ -2,7 +2,8 @@
  "about": "Written by tools/vendor.py sync. SHA-256 of every vendored file after the patches.",
  "patches": {
   "0001-scheme5-use-scheme3-kem.patch": "92a3f1b8ef8accdad573190ea50466b93ff42ffc1bbc520f2c58acbea8b9553c",
-  "0002-kem-agi-suites-only.patch": "4d6de36ca54cc8ec9f295da6a2af2b227ce0aea6769b5d9bd388e18468555006"
+  "0002-kem-agi-suites-only.patch": "4d6de36ca54cc8ec9f295da6a2af2b227ce0aea6769b5d9bd388e18468555006",
+  "0003-chalametpir-query-wraps.patch": "1627a22fa03006f24a0f08c621ef3866ac7174822736ccdc0f84a16e86a0f800"
  },
  "sources": {
   "scheme3": {
@@ -141,6 +142,18 @@
     "wallet/src/suites/xwing.rs": "ea67040506c16acd634277fabb8169a8e8901331f1ae075f7de0fb325212c178",
     "wallet/src/wallet.rs": "3c9dec0a807636b16cf6a33de55472b794eca7a5ee89195d34d541f529079289",
     "wallet/tests/vectors.rs": "30d76bdd0b04a75b4458083d573b6df0e6d4ecb582f73dee82a560913a2b182c"
+   }
+  },
+  "chalametpir": {
+   "url": "https://github.com/itzmeanjan/ChalametPIR",
+   "commit": "448698f7c314fd4eb36e889f6a6ec7fba64db03d",
+   "patched": [
+    "chalametpir_client/src/client.rs"
+   ],
+   "files": {
+    "LICENSE": "b9fb8a10366dd1d117ed70fcb28436f67d2576a63e5d25f50d9e5d44fc564e79",
+    "chalametpir_client/src/client.rs": "7ae9793f5c47aa0b62828616e70d4651cb244726306ad15bb4f48212fadc6396",
+    "chalametpir_client/src/lib.rs": "fee1d81d698a5e6e70886cea9385620456a0070f15cb2413de17fe142ceb7d7f"
    }
   }
  }

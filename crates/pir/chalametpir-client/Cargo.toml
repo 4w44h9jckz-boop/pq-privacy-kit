@@ -1,0 +1,25 @@
+# chalametpir_client 0.8.0 from vendor/chalametpir, with vendor/patches/0003-chalametpir-query-wraps.patch:
+# a query adds its indicator modulo 2^32, so no query is refused or biased. The root manifest builds
+# this in place of the crates.io package. Only this manifest is the kit's; the sources are vendored and
+# never edited by hand. It sits inside crates/pir, so tools/lint.sh leaves it alone.
+[package]
+name = "chalametpir_client"
+version = "0.8.0"
+edition = "2024"
+rust-version = "1.85.0"
+authors = ["Anjan Roy <hello@itzmeanjan.in>"]
+description = "ChalametPIR's client, patched so that a query adds its indicator modulo 2^32"
+license = "BSD-3-Clause"
+repository = "https://github.com/itzmeanjan/ChalametPIR"
+publish = false
+
+[lib]
+path = "../../../vendor/chalametpir/chalametpir_client/src/lib.rs"
+
+[dependencies]
+chalametpir_common = { version = "=0.8.0", default-features = false }
+
+[features]
+default = ["chalametpir_common/default"]
+wasm = ["chalametpir_common/wasm"]
+mutate_internal_client_state = []

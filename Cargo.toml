@@ -23,6 +23,8 @@ members = [
     "vendor/scheme666/crates/spending",
     "vendor/kem-agi/spec/kem/rust",
     "vendor/kem-agi/wallet",
+    # ChalametPIR's client from vendor/chalametpir, with patch 0003; the manifest is the kit's.
+    "crates/pir/chalametpir-client",
 ]
 
 # The vendored crates inherit these.
@@ -72,6 +74,11 @@ lean_sphincs = { git = "https://github.com/leanEthereum/leanPCS", rev = "e4725d8
 quotient = { git = "https://github.com/leanEthereum/leanPCS", rev = "e4725d84acf98c2667eb22498e2107ae2a49406f" }
 evm = { git = "https://github.com/leanEthereum/leanPCS", rev = "e4725d84acf98c2667eb22498e2107ae2a49406f" }
 pcs_claim = { git = "https://github.com/leanEthereum/leanPCS", rev = "e4725d84acf98c2667eb22498e2107ae2a49406f" }
+
+# A query of the published client is refused, and biased when it is not, if adding its indicator
+# carries: vendor/patches/0003-chalametpir-query-wraps.patch.
+[patch.crates-io]
+chalametpir_client = { path = "crates/pir/chalametpir-client" }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

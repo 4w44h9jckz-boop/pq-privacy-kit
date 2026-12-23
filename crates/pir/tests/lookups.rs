@@ -33,6 +33,22 @@ fn finds_every_row_and_nothing_else() {
     assert_eq!(client.answer(&absent, &[]), Err(Error::Malformed), "no open query");
 }
 
+/// A query adds its indicator modulo 2^32 (vendor/patches/0003-chalametpir-query-wraps.patch). On a
+/// one-row table entries have 14 bits, and the published client refused about three queries in 2^14,
+/// when the addition carried: these 2^16 lookups would meet about twelve refusals. Those that carry
+/// decode like the rest.
+#[test]
+fn no_query_is_refused() {
+    let rows = table(1);
+    let (server, public) = Table::build(&rows, [9; 32]).unwrap();
+    let mut client = Client::new(&public, public.root).unwrap();
+    let (k, v) = rows.iter().next().unwrap();
+    for _ in 0..1 << 16 {
+        let q = client.query(k).unwrap();
+        assert_eq!(client.answer(k, &server.respond(&q).unwrap()).unwrap().as_ref(), Some(v));
+    }
+}
+
 #[test]
 fn a_lying_server_is_caught() {
     let rows = table(64);

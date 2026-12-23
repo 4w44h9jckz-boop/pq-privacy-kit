@@ -819,8 +819,6 @@ dependencies = [
 [[package]]
 name = "chalametpir_client"
 version = "0.8.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d8ba6654ef3cd341bf59992320bee8b277682636feb669dd95a84bf749f11167"
 dependencies = [
  "chalametpir_common",
 ]
@@ -834,6 +832,7 @@ dependencies = [
  "rand 0.9.1",
  "rand_chacha 0.9.0",
  "rayon",
+ "tinyrand",
  "turboshake",
 ]
 
@@ -4026,6 +4025,12 @@ dependencies = [
  "num-conv",
  "time-core",
 ]
+
+[[package]]
+name = "tinyrand"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87ffaad2263779579369d45f65cad0647c860893d27e4543cdcc1e428d07da2c"
 
 [[package]]
 name = "tinyvec"

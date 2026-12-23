@@ -1,0 +1,91 @@
+chalametpir: the query adds its indicator modulo 2^32
+
+The client builds a query as b = sA + e and adds D = 2^32 / 2^l, for l-bit entries, at the key's
+three (or four) filter positions. Every other operation on b is modulo 2^32: the server's product
+wraps, and the client subtracts with `wrapping_sub` when it reads the answer. The addition alone was
+checked, and the query refused when it carried. So about three queries in 2^l failed at random (l is
+12 for 300 rows, 9 for a million), and those that did not fail were a biased sample: at a position
+the key uses, b never held a value below D. A server could rule out every key with such a value at
+one of its positions, about three keys in 2^l for each query, and over many lookups of the same key
+the candidates shrink to that key. This patch adds with `wrapping_add`, which is what the arithmetic
+is, so no query is refused or biased. An answer decodes as before.
+
+--- a/chalametpir_client/src/client.rs
++++ b/chalametpir_client/src/client.rs
+@@ -80,7 +80,7 @@
+     ///
+     /// # Returns
+     ///
+-    /// `Result<Vec<u8>, ChalametPIRError>` containing the query bytes if successful, or an error if a query for the same key already exists or if arithmetic overflow occurs during query generation.
++    /// `Result<Vec<u8>, ChalametPIRError>` containing the query bytes if successful, or an error if a query for the same key already exists.
+     pub fn query(&mut self, key: &[u8]) -> Result<Vec<u8>, ChalametPIRError> {
+         match self.filter.arity {
+             3 => self.query_for_3_wise_xor_filter(key),
+@@ -112,26 +112,11 @@
+ 
+         let query_indicator = self.calculate_query_indicator();
+ 
+-        let (added_val, flag) = query_vec_b[(0, h0 as usize)].overflowing_add(query_indicator);
+-        if branch_opt_util::unlikely(flag) {
+-            return Err(ChalametPIRError::ArithmeticOverflowAddingQueryIndicator);
+-        } else {
+-            query_vec_b[(0, h0 as usize)] = added_val;
+-        }
++        query_vec_b[(0, h0 as usize)] = query_vec_b[(0, h0 as usize)].wrapping_add(query_indicator);
+ 
+-        let (added_val, flag) = query_vec_b[(0, h1 as usize)].overflowing_add(query_indicator);
+-        if branch_opt_util::unlikely(flag) {
+-            return Err(ChalametPIRError::ArithmeticOverflowAddingQueryIndicator);
+-        } else {
+-            query_vec_b[(0, h1 as usize)] = added_val;
+-        }
++        query_vec_b[(0, h1 as usize)] = query_vec_b[(0, h1 as usize)].wrapping_add(query_indicator);
+ 
+-        let (added_val, flag) = query_vec_b[(0, h2 as usize)].overflowing_add(query_indicator);
+-        if branch_opt_util::unlikely(flag) {
+-            return Err(ChalametPIRError::ArithmeticOverflowAddingQueryIndicator);
+-        } else {
+-            query_vec_b[(0, h2 as usize)] = added_val;
+-        }
++        query_vec_b[(0, h2 as usize)] = query_vec_b[(0, h2 as usize)].wrapping_add(query_indicator);
+ 
+         let query_bytes = query_vec_b.to_bytes();
+         self.pending_queries.insert(key.to_vec(), Query { vec_c: secret_vec_c });
+@@ -159,33 +144,13 @@
+ 
+         let query_indicator = self.calculate_query_indicator();
+ 
+-        let (added_val, flag) = query_vec_b[(0, h0 as usize)].overflowing_add(query_indicator);
+-        if branch_opt_util::unlikely(flag) {
+-            return Err(ChalametPIRError::ArithmeticOverflowAddingQueryIndicator);
+-        } else {
+-            query_vec_b[(0, h0 as usize)] = added_val;
+-        }
++        query_vec_b[(0, h0 as usize)] = query_vec_b[(0, h0 as usize)].wrapping_add(query_indicator);
+ 
+-        let (added_val, flag) = query_vec_b[(0, h1 as usize)].overflowing_add(query_indicator);
+-        if branch_opt_util::unlikely(flag) {
+-            return Err(ChalametPIRError::ArithmeticOverflowAddingQueryIndicator);
+-        } else {
+-            query_vec_b[(0, h1 as usize)] = added_val;
+-        }
++        query_vec_b[(0, h1 as usize)] = query_vec_b[(0, h1 as usize)].wrapping_add(query_indicator);
+ 
+-        let (added_val, flag) = query_vec_b[(0, h2 as usize)].overflowing_add(query_indicator);
+-        if branch_opt_util::unlikely(flag) {
+-            return Err(ChalametPIRError::ArithmeticOverflowAddingQueryIndicator);
+-        } else {
+-            query_vec_b[(0, h2 as usize)] = added_val;
+-        }
++        query_vec_b[(0, h2 as usize)] = query_vec_b[(0, h2 as usize)].wrapping_add(query_indicator);
+ 
+-        let (added_val, flag) = query_vec_b[(0, h3 as usize)].overflowing_add(query_indicator);
+-        if branch_opt_util::unlikely(flag) {
+-            return Err(ChalametPIRError::ArithmeticOverflowAddingQueryIndicator);
+-        } else {
+-            query_vec_b[(0, h3 as usize)] = added_val;
+-        }
++        query_vec_b[(0, h3 as usize)] = query_vec_b[(0, h3 as usize)].wrapping_add(query_indicator);
+ 
+         let query_bytes = query_vec_b.to_bytes();
+         self.pending_queries.insert(key.to_vec(), Query { vec_c: secret_vec_c });

@@ -51,6 +51,13 @@
         "spec/kem/rust/tests/data"
       ],
       "patches": ["0002-kem-agi-suites-only.patch"]
+    },
+    "chalametpir": {
+      "url": "https://github.com/itzmeanjan/ChalametPIR",
+      "commit": "448698f7c314fd4eb36e889f6a6ec7fba64db03d",
+      "for": "the PIR client: the commit chalametpir_client 0.8.0 was published from, patched so that a query adds its indicator modulo 2^32; crates/chalametpir-client builds it in place of the crates.io package",
+      "files": ["LICENSE", "chalametpir_client/src"],
+      "patches": ["0003-chalametpir-query-wraps.patch"]
     }
   }
 }

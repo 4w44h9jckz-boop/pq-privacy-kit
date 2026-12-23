@@ -159,7 +159,13 @@ can deny that a key exists but cannot make up a value.
 
 The server still sees how many queries come and when, so a wallet sends the same number at fixed times.
 Lookups do not help to find payments to oneself: every announcement has to be tried with the viewing key.
-ChalametPIR calls itself a research prototype.
+ChalametPIR calls itself a research prototype. Its published client refused a query when adding the query
+indicator carried past 2^32, about three queries in 2^12 for 300 rows, and those it sent were biased: at
+the key's filter positions the query never held a value below the indicator, so a server could rule out
+other keys, a few in 2^12 per query, until repeated lookups of one key left only that key. The kit builds
+the client from vendor/chalametpir with patch 0003, which adds modulo 2^32 like the rest of the arithmetic;
+`crates/pir/chalametpir-client` holds the manifest and the root manifest puts it in place of the crates.io
+package. A test makes 2^16 lookups that the published client would have refused about a dozen of.
 
 ## The carrier and the local chain
 

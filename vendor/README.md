@@ -23,5 +23,7 @@ python3 tools/vendor.py verify
 To take a newer commit or change a patch, edit `sources.json` or `patches/` and run
 `python3 tools/vendor.py sync`. The commit message says what changed in the source.
 
-Each tree keeps its own licence files. The four sources are Apache-2.0; scheme3, scheme5 and scheme666
-also place their specification and vectors under CC0.
+Each tree keeps its own licence files. scheme3, scheme5, scheme666 and kem-agi are Apache-2.0; scheme3,
+scheme5 and scheme666 also place their specification and vectors under CC0. chalametpir is BSD-3-Clause:
+the kit takes its client's sources, at the commit that chalametpir_client 0.8.0 was published from, and
+builds them with its own manifest in `crates/pir/chalametpir-client`.
