@@ -68,11 +68,7 @@ impl Secret {
     ///
     /// [`Error::WrongFamily`] otherwise.
     pub fn expose(&self, family: Family) -> Result<&Bytes32, Error> {
-        if self.family == family {
-            Ok(&self.bytes)
-        } else {
-            Err(Error::WrongFamily)
-        }
+        if self.family == family { Ok(&self.bytes) } else { Err(Error::WrongFamily) }
     }
 }
 

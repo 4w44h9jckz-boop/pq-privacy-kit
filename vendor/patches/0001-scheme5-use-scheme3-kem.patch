@@ -1,0 +1,50 @@
+scheme5: take ML-KEM from scheme3's crate
+
+scheme5 carries an older copy of the `kem` crate, in which ML-KEM's functions are behind a trait
+`Kem`. The kit keeps one copy, scheme3's, where they are plain functions. Four import lines change;
+no other line does.
+
+--- a/crates/channel/src/blob.rs
++++ b/crates/channel/src/blob.rs
+@@ -73,7 +73,7 @@
+ 
+ use pqsa_core::{Error, VIEW_TAG_BYTES};
+ use pqsa_ec::CompressedPoint;
+-use pqsa_kem::{Kem, MlKem1024};
++use pqsa_kem::MlKem1024;
+ use sha2::{Digest, Sha256};
+ 
+ use crate::sap::{Match, ScannerChannels};
+--- a/crates/channel/src/scheme3.rs
++++ b/crates/channel/src/scheme3.rs
+@@ -24,7 +24,7 @@
+ 
+ use pqsa_core::{Bytes32, Error, VIEW_TAG_BYTES, reject_if_spending_key_is_delegated};
+ use pqsa_ec::CompressedPoint;
+-use pqsa_kem::{Kem, MlKem1024};
++use pqsa_kem::MlKem1024;
+ use sha3::{Digest, Sha3_256};
+ use zeroize::Zeroizing;
+ 
+--- a/crates/channel/src/spec_vectors.rs
++++ b/crates/channel/src/spec_vectors.rs
+@@ -10,7 +10,7 @@
+ use super::scheme3::{self, MetaAddress, Opening};
+ use pqsa_core::{Bytes32, Error};
+ use pqsa_ec::CompressedPoint;
+-use pqsa_kem::{Kem, MlKem1024};
++use pqsa_kem::MlKem1024;
+ use serde_json::Value;
+ use sha2::{Digest, Sha256};
+ use sha3::Sha3_256;
+--- a/crates/channel/src/tests.rs
++++ b/crates/channel/src/tests.rs
+@@ -5,7 +5,7 @@
+ use super::sap::*;
+ use super::scheme3::{self, MetaAddress, Opening, Scanner};
+ use pqsa_core::Error;
+-use pqsa_kem::{Kem, MlKem1024};
++use pqsa_kem::MlKem1024;
+ use zeroize::Zeroizing;
+ 
+ /// Spending scalar 0x11.., viewing scalar, then the `(d, z)` of ACVP keygen tcId 51.

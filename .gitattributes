@@ -1,0 +1,2 @@
+# Vendored files keep their bytes: vendor/lock.json holds their hashes.
+vendor/** -text linguist-vendored

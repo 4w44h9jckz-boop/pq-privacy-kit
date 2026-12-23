@@ -1,0 +1,56 @@
+{
+  "about": "What tools/vendor.py copies, from where. 'files' are git pathspecs in the source repository; each file keeps its path under vendor/<name>/. vendor/lock.json records the result.",
+  "sources": {
+    "scheme3": {
+      "url": "https://github.com/4w44h9jckz-boop/pq-stealth-scheme3-public",
+      "commit": "9e9b3bd615f5ef73c672b1e6d24b58856c314853",
+      "for": "ERC-8441 (schemeId 3), ML-KEM-1024, secp256k1 and the key derivations; the only copy of core, ec and kem",
+      "files": ["LICENSE", "LICENSE-CC0", "crates", "vectors"],
+      "patches": []
+    },
+    "scheme5": {
+      "url": "https://github.com/4w44h9jckz-boop/pq-stealth-scheme5-public",
+      "commit": "0f8a4c51d8d31f6a730f426224d7c13d297a24be",
+      "for": "channels between a payer and a payee (schemeId 5)",
+      "files": ["LICENSE", "LICENSE-CC0", "crates/channel", "vectors"],
+      "patches": ["0001-scheme5-use-scheme3-kem.patch"]
+    },
+    "scheme666": {
+      "url": "https://github.com/4w44h9jckz-boop/pq-stealth-scheme666-public",
+      "commit": "9c794f93ab899c0e8b044ca4004d53e6c446d371e9e8e8793e671fd6733ae222",
+      "for": "spending: Row M, Row Z and a model of the chain rules they need",
+      "files": ["LICENSE", "LICENSE-CC0", "crates/spending", "vectors"],
+      "patches": []
+    },
+    "kem-agi": {
+      "url": "https://github.com/4w44h9jckz-boop/kem-agi-4-privacy",
+      "commit": "1f2091e2c656185ae89316eeb076893d15d40eed",
+      "for": "the agile KEM suites with their wallet and vectors, the KEMs printed from proved programs, and the ERC-5564 and ERC-6538 contracts",
+      "files": [
+        "LICENSE",
+        "wallet/Cargo.toml",
+        "wallet/src/lib.rs",
+        "wallet/src/kem.rs",
+        "wallet/src/sap.rs",
+        "wallet/src/spend.rs",
+        "wallet/src/suite.rs",
+        "wallet/src/wallet.rs",
+        "wallet/src/suites/mod.rs",
+        "wallet/src/suites/mlkem1024.rs",
+        "wallet/src/suites/xwing.rs",
+        "wallet/tests/vectors.rs",
+        "wallet/contracts/ERC5564Announcer.sol",
+        "wallet/contracts/ERC6538Registry.sol",
+        "wallet/contracts/build/ERC5564Announcer.json",
+        "wallet/contracts/build/ERC6538Registry.json",
+        "wallet/contracts/build/FrameAccountProxy.json",
+        "erc/assets/vectors",
+        "spec/kem/rust/Cargo.toml",
+        "spec/kem/rust/build.rs",
+        "spec/kem/rust/src",
+        "spec/kem/rust/tests/data"
+      ],
+      "patches": ["0002-kem-agi-suites-only.patch"]
+    }
+  }
+}

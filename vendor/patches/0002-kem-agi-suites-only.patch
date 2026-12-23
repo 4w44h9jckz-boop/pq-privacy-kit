@@ -1,0 +1,255 @@
+kem-agi: only the suites, their wallet and their vectors
+
+kem-agi's wallet crate also holds chain code, demos and two KEMs that need C or assembly builds from
+outside the repository. This patch removes those modules, the comparisons with those two KEMs, and the
+dependencies only they need. The comparisons with libcrux stay, as test dependencies. `kem-ct` stops
+being its own workspace and loses its examples. Nothing that computes a key, a ciphertext, an address or
+a note changes.
+
+--- a/spec/kem/rust/Cargo.toml
++++ b/spec/kem/rust/Cargo.toml
+@@ -16,32 +16,3 @@
+ plain = []
+ # `kem_ct::printed`: the printed programs on words, for timing them beside the C (`ctc/time.py`).
+ printed = []
+-
+-[[example]]
+-name = "memcheck"
+-required-features = ["memcheck"]
+-
+-[[example]]
+-name = "profile"
+-required-features = ["plain"]
+-
+-[[example]]
+-name = "printed_time"
+-required-features = ["printed"]
+-
+-[[example]]
+-name = "scan"
+-
+-[profile.release]
+-debug = 1
+-
+-[dev-dependencies]
+-# For tests only: vectors are JSON, and the differential tests compare with libcrux (the
+-# versions the wallet uses).
+-serde_json = "1"
+-rand = "0.8"
+-libcrux-ml-kem = { version = "0.0.12", default-features = false, features = ["mlkem512", "mlkem768", "mlkem1024", "std"] }
+-libcrux-kem = "0.0.11"
+-libcrux-traits = "0.0.10"
+-
+-[workspace]
+--- a/wallet/Cargo.toml
++++ b/wallet/Cargo.toml
+@@ -7,38 +7,21 @@
+ publish = false
+ 
+ [dependencies]
+-libcrux-ml-kem = { version = "0.0.12", default-features = false, features = ["mlkem768", "mlkem1024", "std"] }
+-libcrux-kem = "0.0.11"
+-libcrux-traits = "0.0.10"
+ # Suites 0x01 and 0x03: ML-KEM-1024 and X-Wing printed as Rust from spec/kem's constant-time
+ # programs (src/suites/mlkem1024.rs, xwing.rs).
+ kem-ct = { path = "../spec/kem/rust" }
+-# SymCrypt's Rust ML-KEM, proved in Lean (src/suites/symcrypt.rs): what suite 0x03 ran before,
+-# and what its tests compare kem-ct with.
+-symcrust = { git = "https://github.com/microsoft/SymCrypt", rev = "c2e575ace0ea4b6b7a4184c1f19b81d1d5b2b5be", features = ["std"] }
+ sha3 = "0.10"
+ k256 = { version = "0.13", features = ["arithmetic", "ecdsa"] }
+ chacha20poly1305 = "0.10"
+ rand = "0.8"
+ hex = "0.4"
+ serde_json = "1"
+-zeroize = "1"
+-alloy-primitives = "1.7"
+-alloy-sol-types = { version = "1.7", features = ["json"] }
+-ureq = { version = "3.5", features = ["json"] }
++
++[dev-dependencies]
++libcrux-ml-kem = { version = "0.0.12", default-features = false, features = ["mlkem768", "mlkem1024", "std"] }
++libcrux-kem = "0.0.11"
++libcrux-traits = "0.0.10"
+ 
+ [features]
+-# The ERC's candidate suite (ML-KEM-768 with the salted FrodoKEM-640) in the registry,
+-# under its reserved id 0x02: for experiments on local chains only.
++# Named in tests/vectors.rs; the candidate suite itself is not vendored.
+ candidate = []
+-# Experimental suite 0xf3 (secp256k1 DH-KEM) for the KEM swap drill: local chains only.
+-drill = []
+-
+-[build-dependencies]
+-cmake = "0.1"
+-# Suite 0x01's X-Wing on x86-64: the Jazzline artifact's assembly (src/suites/jazzline.rs).
+-cc = "1"
+-sha2 = "0.10"
+-
+-[profile.test]
+-opt-level = 3
+--- a/wallet/src/lib.rs
++++ b/wallet/src/lib.rs
+@@ -1,16 +1,9 @@
+ //! A stealth address wallet written once over a KEM interface, mirroring
+ //! spec/lean/PQSAP.lean. See wallet/README.md.
+ 
+-pub mod chain;
+-pub mod demo;
+-pub mod frame;
+ pub mod kem;
+-pub mod oqs;
+ pub mod sap;
+ pub mod spend;
+ pub mod suite;
+ pub mod suites;
+-pub mod toy;
+-pub mod record;
+ pub mod wallet;
+-pub mod wots;
+--- a/wallet/src/suites/mlkem1024.rs
++++ b/wallet/src/suites/mlkem1024.rs
+@@ -78,40 +78,6 @@
+         assert_eq!(crate::suite::random_failures::<super::MlKem1024>(10_000), 0);
+     }
+ 
+-    /// The same keys, ciphertexts and secrets as SymCrypt's ML-KEM-1024, which the suite ran
+-    /// before, on 200 seeds, and the same key checks.
+-    #[test]
+-    fn agrees_with_symcrypt() {
+-        use crate::suites::symcrypt as sc;
+-        for i in 0..200u32 {
+-            let mut seed = [0u8; 32];
+-            seed[..4].copy_from_slice(&i.to_le_bytes());
+-            let mut d_z = [0u8; 64];
+-            expand(&seed, b"mlkem1024/keygen", &mut d_z);
+-            let (sek, sdk) = sc::keygen(&d_z).unwrap();
+-            let (pk, sk) = MlKem1024::keygen(&seed);
+-            assert_eq!(pk, sek);
+-            assert_eq!(sk, sdk);
+-            let (ss, ct) = MlKem1024::encaps(&pk, &seed);
+-            let (sss, sct) = sc::encaps(&sek, &sub_seed(&seed, b"mlkem1024/encaps")).unwrap();
+-            assert_eq!((ss, &ct[..]), (sss, &sct[..]));
+-            let mut bad = ct.clone();
+-            bad[i as usize % 1568] ^= 1;
+-            assert_eq!(MlKem1024::decaps(&sk, &bad), sc::decaps(&sdk, bad[..].try_into().unwrap()).unwrap());
+-            // a key with one coefficient at q or above, and a changed hash in a secret key
+-            let mut ek2 = pk.clone();
+-            let j = 3 * (i as usize % 512);
+-            ek2[j] = 0xff;
+-            ek2[j + 1] |= 0x0f;
+-            assert_eq!(MlKem1024::pk_from_bytes(&ek2).is_some(), sc::ek_valid(&ek2));
+-            assert!(MlKem1024::pk_from_bytes(&ek2).is_none());
+-            let mut dk2 = sk.clone();
+-            dk2[768 * 4 + 32 + i as usize % 32] ^= 1;
+-            assert_eq!(MlKem1024::sk_from_bytes(&dk2).is_some(), sc::dk_valid(&dk2));
+-            assert!(MlKem1024::sk_from_bytes(&dk2).is_none());
+-        }
+-    }
+-
+     /// The same keys, ciphertexts and secrets as libcrux's ML-KEM-1024 on 200 seeds.
+     #[test]
+     fn agrees_with_libcrux() {
+--- a/wallet/src/suites/mod.rs
++++ b/wallet/src/suites/mod.rs
+@@ -13,22 +13,12 @@
+ use crate::suite::{DynSuite, SuiteImpl};
+ 
+ pub mod mlkem1024;
+-pub mod jazzline;
+-pub mod symcrypt;
+ pub mod xwing;
+-/// The candidate of the ERC's section 2.1: in `SUITES` only with `candidate`.
+-pub mod mlkem768_frodo640;
+-#[cfg(feature = "drill")]
+-pub mod drill_secp256k1;
+ 
+ /// The suites this wallet knows, in this order.
+ pub static SUITES: &[&dyn DynSuite] = &[
+     &SuiteImpl::<xwing::XWing>::NEW,
+     &SuiteImpl::<mlkem1024::MlKem1024Suite>::NEW,
+-    #[cfg(feature = "candidate")]
+-    &SuiteImpl::<mlkem768_frodo640::MlKem768Frodo640>::NEW,
+-    #[cfg(feature = "drill")]
+-    &SuiteImpl::<drill_secp256k1::DrillSuite>::NEW,
+ ];
+ 
+ /// The suite with id `id`, if the wallet knows it.
+--- a/wallet/src/suites/xwing.rs
++++ b/wallet/src/suites/xwing.rs
+@@ -29,11 +29,10 @@
+ 
+ use crate::kem::{expand, sub_seed, Kem, KemBytes};
+ use crate::suite::Named;
+-use crate::suites::jazzline;
+ 
+-const PK: usize = jazzline::PK_LEN;
+-const SK: usize = jazzline::SK_LEN;
+-const CT: usize = jazzline::CT_LEN;
++const PK: usize = kem_ct::xwing::PK_LEN;
++const SK: usize = kem_ct::xwing::SK_LEN;
++const CT: usize = kem_ct::xwing::CT_LEN;
+ /// The ML-KEM-768 part of a public key and of a ciphertext comes first.
+ const MLKEM_PK: usize = 1184;
+ const MLKEM_CT: usize = 1088;
+@@ -81,6 +80,7 @@
+ 
+ /// X-Wing from libcrux-kem 0.0.11, as draft-06 states it, which the tests compare `kem-ct` and
+ /// Jazzline's code with.
++#[cfg(test)]
+ pub mod by_libcrux {
+     use super::{CT, PK, SK};
+     use libcrux_kem::{Algorithm, Ct, PrivateKey};
+@@ -223,42 +223,6 @@
+             if !x25519_low_order(&t[MLKEM_CT..]) {
+                 assert_eq!(decaps_checked(&seed, &t), by_libcrux::dec(&seed, &t), "tampered at {}", (i * 97) % CT);
+             }
+-            if jazzline::available() {
+-                assert_eq!(jazzline::keypair_derand(&seed).unwrap().0, pk);
+-                assert_eq!(jazzline::enc_derand(&pk, &eseed), Some((ct, ss)));
+-                if !x25519_low_order(&t[MLKEM_CT..]) {
+-                    assert_eq!(jazzline::dec(&seed, &t), decaps_checked(&seed, &t));
+-                }
+-            }
+-        }
+-        if !jazzline::available() {
+-            eprintln!("Jazzline's X-Wing is not available here: compared with libcrux only");
+-        }
+-    }
+-
+-    /// Jazzline's X-Wing and libcrux's give the same public key, ciphertext and secret, and
+-    /// decapsulate each other's ciphertexts and tampered ones alike, on 2,000 random cases.
+-    /// Jazzline's secret key is the seed.
+-    #[test]
+-    fn jazzline_agrees_with_libcrux() {
+-        if !jazzline::available() {
+-            eprintln!("Jazzline's X-Wing is not available here: nothing to compare");
+-            return;
+-        }
+-        for i in 0..2_000 {
+-            let seed = random_seed();
+-            let eseed: [u8; 64] = [random_seed(), random_seed()].concat().try_into().unwrap();
+-            let (pk, sk) = jazzline::keypair_derand(&seed).unwrap();
+-            assert_eq!(sk, seed);
+-            assert_eq!(pk, by_libcrux::keypair(&seed));
+-            let (ct, ss) = jazzline::enc_derand(&pk, &eseed).unwrap();
+-            assert_eq!(Some((ct, ss)), by_libcrux::enc(&pk, &eseed));
+-            assert_eq!(jazzline::dec(&sk, &ct), Some(ss));
+-            let mut t = ct;
+-            t[(i * 97) % CT] ^= 1 << (i % 8);
+-            if !x25519_low_order(&t[MLKEM_CT..]) {
+-                assert_eq!(jazzline::dec(&sk, &t), by_libcrux::dec(&sk, &t), "tampered at {}", (i * 97) % CT);
+-            }
+         }
+     }
+ 
+@@ -285,9 +249,6 @@
+                 assert!(!enc_ok && !dec_ok && x25519_low_order(&u), "{}", hex::encode(u));
+                 assert!(!pk_ok(&p) && encaps_derand(&p, &eseed).is_none());
+                 assert_eq!(decaps_checked(&seed, &c), None);
+-                if jazzline::available() {
+-                    assert!(jazzline::enc_derand(&p, &eseed).is_some() && jazzline::dec(&seed, &c).is_some());
+-                }
+             }
+         }
+         for _ in 0..1_000 {

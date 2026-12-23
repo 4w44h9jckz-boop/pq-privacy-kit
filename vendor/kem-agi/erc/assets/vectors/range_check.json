@@ -1,0 +1,44 @@
+{
+  "about": "An announcement whose H(ss) fails cannot be produced without a SHA3-256 preimage, so section 7.1's range-check row is vectored here, at the function.",
+  "cases": [
+    {
+      "H": "fail",
+      "base": "0000000000000000000000000000000000000000000000000000000000000000",
+      "base_value": "0"
+    },
+    {
+      "H": "0000000000000000000000000000000000000000000000000000000000000001",
+      "base": "0000000000000000000000000000000000000000000000000000000000000001",
+      "base_value": "1"
+    },
+    {
+      "H": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140",
+      "base": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364140",
+      "base_value": "n - 1"
+    },
+    {
+      "H": "fail",
+      "base": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364141",
+      "base_value": "n"
+    },
+    {
+      "H": "fail",
+      "base": "fffffffffffffffffffffffffffffffebaaedce6af48a03bbfd25e8cd0364142",
+      "base_value": "n + 1"
+    },
+    {
+      "H": "fail",
+      "base": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "base_value": "2^256 - 1"
+    }
+  ],
+  "header": {
+    "commit": "1f12ffc2dcc0733a49347e0afd84bbe73f6b5f09",
+    "erc": "erc/erc-agile-kem-suites.md",
+    "generated_by": "cd wallet && cargo run --release --bin vectors",
+    "label_prefix": "erc-agile-kem-suites/vectors/v1/",
+    "note": "Every key and every random value is derived from a public label: test values only.",
+    "what": "Section 3: H(ss) from base, 0 < u256be(base) < n or fail, never reduced",
+    "worktree_dirty": false
+  }
+}

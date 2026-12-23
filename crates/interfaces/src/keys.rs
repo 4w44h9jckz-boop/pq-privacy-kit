@@ -2,7 +2,7 @@
 //!
 //! The capabilities are separate types, so code that asks for a scan key cannot be handed a
 //! spending key, and a service that proves cannot approve.
-use crate::{guard::Component, Bytes32};
+use crate::{Bytes32, guard::Component};
 use alloc::vec::Vec;
 
 /// A receiver's keys as published, with the bytes that were read, so that the guard can compare them

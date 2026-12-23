@@ -1,10 +1,10 @@
 //! Sending and scanning, written once over [`Viewing`] and [`Spending`].
 use crate::{
+    Error, Random, Secret,
     guard::{Component, Guard},
     keys::Published,
     spending::Spending,
     viewing::{Note, Notification, Viewing},
-    Error, Random, Secret,
 };
 use alloc::vec::Vec;
 

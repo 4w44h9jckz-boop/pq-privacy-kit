@@ -1,0 +1,18 @@
+[package]
+name = "kem-ct"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "ML-KEM-512, ML-KEM-768, ML-KEM-1024 and X-Wing printed from the constant-time programs of spec/kem"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[features]
+# Mark declassified values as defined for valgrind's memcheck (x86-64 only).
+memcheck = []
+# `kem_ct::plain`: the same programs without value barriers, for comparison only (build.rs).
+plain = []
+# `kem_ct::printed`: the printed programs on words, for timing them beside the C (`ctc/time.py`).
+printed = []

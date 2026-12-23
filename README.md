@@ -4,8 +4,8 @@ A development kit for making privacy protocols post-quantum, layer by layer: vie
 and nullifiers, proofs, aggregation and key management. Stealth addresses, shielded pools like Railgun,
 Privacy Pools and Tornado-style pools use the same modules in different combinations.
 
-**Status: interfaces and profiles only.** There is no usable cryptography here yet, and nothing has been
-reviewed. The plan is on the `PLAN` branch, which is never merged.
+**Status: under construction, and nothing here has been reviewed.** Do not use it with real funds. The plan is
+on the `PLAN` branch, which is never merged.
 
 | path | content |
 |---|---|
@@ -13,6 +13,7 @@ reviewed. The plan is on the `PLAN` branch, which is never merged.
 | `profiles/` | which modules each protocol uses, and what that needs and gives |
 | `spec/interfaces.md` | how the modules fit together, and the pool's note |
 | `spec/profiles.md` | the profile format and its rules |
+| `vendor/` | the repositories the kit composes, each copied at one commit and checked by hash |
 
 ```bash
 cargo test
@@ -20,4 +21,8 @@ cargo test
 
 ```bash
 python3 tools/check_profiles.py
+```
+
+```bash
+python3 tools/vendor.py check
 ```

@@ -3,6 +3,7 @@
 //! nullifier, authority and tree hashes follow the pool's formulas, not its exact bytes.
 #![allow(missing_docs, dead_code)]
 use pqkit_interfaces::{
+    Bytes32, Error, Family, Random, Secret, TxDigest,
     authority::Authority,
     carrier::{Authorization, Carrier},
     guard::{Component, Guard, Refusal},
@@ -11,7 +12,6 @@ use pqkit_interfaces::{
     proof::{ProofSystem, Statement, ZeroKnowledge},
     spending::{Account, Notes, Spending},
     viewing::{Note, Notification, Opens, Viewing},
-    Bytes32, Error, Family, Random, Secret, TxDigest,
 };
 use sha3::{Digest, Keccak256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -492,11 +492,7 @@ where
 {
     const NAME: &'static str = "ideal";
     fn prove(&self, p: &S::Public, w: &S::Witness, tx: &TxDigest) -> Result<Vec<u8>, Error> {
-        if S::holds(p, w) {
-            Ok(Self::seal(p, tx))
-        } else {
-            Err(Error::Unsatisfied)
-        }
+        if S::holds(p, w) { Ok(Self::seal(p, tx)) } else { Err(Error::Unsatisfied) }
     }
     fn verify(&self, p: &S::Public, tx: &TxDigest, proof: &[u8]) -> bool {
         proof == Self::seal(p, tx)

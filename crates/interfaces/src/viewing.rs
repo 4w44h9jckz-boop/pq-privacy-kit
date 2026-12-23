@@ -6,7 +6,7 @@
 //!
 //! Scanning never decides that a payment matches. [`Viewing::candidates`] returns secrets that may
 //! belong to the receiver, and only the comparison of targets in [`crate::pay::scan`] decides.
-use crate::{guard::Guard, Error, Random, Secret};
+use crate::{Error, Random, Secret, guard::Guard};
 use alloc::vec::Vec;
 
 /// What a payment puts where the receiver can find it.

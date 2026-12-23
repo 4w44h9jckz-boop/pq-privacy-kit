@@ -4,16 +4,16 @@
 //! no interface, and that the interfaces carry what each refusal needs.
 mod toy;
 use pqkit_interfaces::{
+    Bytes32, Error, Family, Secret, TxDigest,
     authority::Authority,
     carrier::{Authorization, Carrier},
     guard::Refusal,
-    keys::{collision, KeyTree, Label, Published},
+    keys::{KeyTree, Label, Published, collision},
     membership::{HeldSet, Ledger, Path, Set},
-    pay::{scan, send, send_with, Payment, Unsent},
-    proof::{prove_private, ProofSystem, Statement},
+    pay::{Payment, Unsent, scan, send, send_with},
+    proof::{ProofSystem, Statement, prove_private},
     spending::{Account, Notes, Spending},
     viewing::{Notification, Opens},
-    Bytes32, Error, Family, Secret, TxDigest,
 };
 use toy::*;
 

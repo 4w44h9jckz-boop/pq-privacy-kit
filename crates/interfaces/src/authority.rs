@@ -4,7 +4,7 @@
 //! today a hash of one secret, later the location of a policy with several keys. Whoever builds the
 //! account's or the note's proof needs the authority's public value and the salt, never the holder's
 //! secret, so approving and proving can happen on two devices.
-use crate::{carrier::Authorization, Bytes32, Error, TxDigest};
+use crate::{Bytes32, Error, TxDigest, carrier::Authorization};
 
 /// One kind of authority.
 pub trait Authority {

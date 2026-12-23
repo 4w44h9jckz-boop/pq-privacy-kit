@@ -1,0 +1,36 @@
+[package]
+name = "pqsa-spending"
+version = "0.0.0"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+pqsa-core.workspace = true
+pqsa-ec.workspace = true
+# ECDSA signing of the claim's bootstrap PROOF frame. Same crate and version as `pqsa-ec`
+# uses; only the `ecdsa` feature is added.
+k256 = { workspace = true, features = ["ecdsa"] }
+sha2.workspace = true
+sha3.workspace = true
+hkdf.workspace = true
+zeroize = { workspace = true, features = ["zeroize_derive"] }
+# Stand-in for leanSPHINCS: no Rust leanSPHINCS implementation is published. SLH-DSA-SHA2-128s
+# has the same shape (stateless hash-based, 32-byte public key, deterministic keygen from
+# seeds), so the key derivation and the claim plan can be exercised now.
+slh-dsa = "0.2"
+
+[dev-dependencies]
+pqsa-ec.workspace = true
+pqsa-per-payment.workspace = true
+hex.workspace = true
+serde_json.workspace = true
+
+[lints.rust]
+missing_docs = "deny"
+unused_variables = "deny"
+
+[lints.rustdoc]
+broken_intra_doc_links = "deny"
+private_intra_doc_links = "deny"

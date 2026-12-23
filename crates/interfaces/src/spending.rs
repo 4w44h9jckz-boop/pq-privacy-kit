@@ -1,5 +1,5 @@
 //! What a sender pays, so that only the receiver can move it: an account or a note.
-use crate::{carrier::Authorization, membership::Path, viewing::Note, Bytes32, Error, Family, Secret, TxDigest};
+use crate::{Bytes32, Error, Family, Secret, TxDigest, carrier::Authorization, membership::Path, viewing::Note};
 use alloc::vec::Vec;
 
 /// One row of a profile's spending table: how a secret and a public key give a target.

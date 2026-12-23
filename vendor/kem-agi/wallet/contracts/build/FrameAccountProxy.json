@@ -1,0 +1,7 @@
+{
+ "contract": "FrameAccountProxy",
+ "compiler": "Version: 0.8.30+commit.73712a01.Linux.g++",
+ "abi": [],
+ "bytecode": "0x602038601f19015f395f515f55601d8060175f395ff3fe365f80375f803681628141a05af43d5f803e156019573d5ff35b3d5ffd",
+ "runtime": "0x365f80375f803681628141a05af43d5f803e156019573d5ff35b3d5ffd"
+}

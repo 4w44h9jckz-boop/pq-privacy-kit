@@ -1,13 +1,54 @@
 [workspace]
-resolver = "2"
-members = ["crates/interfaces"]
+resolver = "3"
+members = [
+    "crates/interfaces",
+    # Vendored: see vendor/README.md. Never edited by hand.
+    "vendor/scheme3/crates/core",
+    "vendor/scheme3/crates/ec",
+    "vendor/scheme3/crates/kem",
+    "vendor/scheme3/crates/per-payment",
+    "vendor/scheme5/crates/channel",
+    "vendor/scheme666/crates/spending",
+    "vendor/kem-agi/spec/kem/rust",
+    "vendor/kem-agi/wallet",
+]
 
+# The vendored crates inherit these.
 [workspace.package]
-edition = "2021"
+edition = "2024"
+rust-version = "1.89"
 license = "Apache-2.0"
 repository = "https://github.com/namnc/pq-privacy-kit"
 publish = false
 
+# Dependencies the vendored crates inherit, at the versions their own workspaces state.
+[workspace.dependencies]
+k256 = { version = "0.13", default-features = false, features = ["ecdh", "arithmetic"] }
+ml-kem = { version = "0.3.8", default-features = false, features = ["alloc", "zeroize"] }
+sha2 = { version = "0.10", default-features = false }
+sha3 = { version = "0.10", default-features = false, features = ["zeroize"] }
+zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
+secrecy = { version = "0.10.3", default-features = false }
+hkdf = { version = "0.12", default-features = false }
+getrandom = { version = "0.4", default-features = false }
+hex = { version = "0.4", default-features = false, features = ["alloc"] }
+serde_json = { version = "1", default-features = false, features = ["alloc"] }
+
+pqsa-core = { path = "vendor/scheme3/crates/core" }
+pqsa-ec = { path = "vendor/scheme3/crates/ec" }
+pqsa-kem = { path = "vendor/scheme3/crates/kem" }
+pqsa-per-payment = { path = "vendor/scheme3/crates/per-payment" }
+pqsa-channel = { path = "vendor/scheme5/crates/channel" }
+pqsa-spending = { path = "vendor/scheme666/crates/spending" }
+kem-ct = { path = "vendor/kem-agi/spec/kem/rust" }
+pqsap-wallet = { path = "vendor/kem-agi/wallet" }
+
+pqkit-interfaces = { path = "crates/interfaces" }
+
 [workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
+
+# At profile level, so that every test target gets it: the vendored suites run thousands of KEM operations.
+[profile.dev]
+opt-level = 2
