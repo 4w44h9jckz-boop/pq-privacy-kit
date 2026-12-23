@@ -1,5 +1,5 @@
-//! revm with what frames need: `HASCLAIM` and `TXPARAM`, the pure context, and the frame's context
-//! held where the instructions can read it.
+//! revm with what frames need: `HASCLAIM`, `TXPARAM` and `APPROVE`, the pure and static contexts, and
+//! the frame's context held where the instructions can read it.
 use crate::tx::{Address, FrameTx, claim_length, resolve_claim};
 use revm::{
     ExecuteCommitEvm, MainBuilder, MainContext,
@@ -10,7 +10,8 @@ use revm::{
     database::{CacheDB, EmptyDB},
     interpreter::{
         InstructionContext, InstructionResult,
-        interpreter_types::{InterpreterTypes, MemoryTr, StackTr},
+        instructions::control,
+        interpreter_types::{InputsTr, InterpreterTypes, MemoryTr, StackTr},
     },
     primitives::{Bytes, Log, TxKind, U256, hardfork::SpecId},
 };
@@ -22,6 +23,8 @@ pub(crate) struct Frames {
     pub sig_hash_40: [u8; 40],
     pub claims: Vec<(Address, Vec<u8>)>,
     pub index: usize,
+    /// Each `APPROVE` of the frame being run: who called it, and the scope.
+    pub approvals: Vec<(Address, u8)>,
 }
 
 thread_local! {
@@ -35,6 +38,11 @@ pub(crate) fn set_index(i: usize) {
             f.index = i;
         }
     });
+}
+
+/// The `APPROVE`s of the frame being run, which are cleared.
+pub(crate) fn take_approvals() -> Vec<(Address, u8)> {
+    FRAMES.with(|c| c.borrow_mut().as_mut().map(|f| std::mem::take(&mut f.approvals)).unwrap_or_default())
 }
 
 /// The index of the frame being run.
@@ -128,6 +136,36 @@ fn tx_param<W: InterpreterTypes, H: ?Sized>(mut c: InstructionContext<'_, H, W>)
     }
 }
 
+/// `APPROVE(offset, length, scope)`, `offset` on top: records who approved which scope, for the chain to
+/// apply once the `VERIFY` frame has succeeded, and returns as `RETURN` does. Outside a `VERIFY` frame's
+/// call it reverts. The chain refuses an approval by anyone but the frame's target, or of a scope its
+/// flags do not allow, by failing the frame, which a revert of `APPROVE` would also do.
+fn approve<W: InterpreterTypes, H: ?Sized>(c: InstructionContext<'_, H, W>) {
+    let Some([offset, length, scope]) = c.interpreter.stack.popn() else {
+        c.interpreter.halt(InstructionResult::StackUnderflow);
+        return;
+    };
+    let verifying = VERIFYING.with(std::cell::Cell::get);
+    let _ = c.interpreter.stack.push(length);
+    let _ = c.interpreter.stack.push(offset);
+    if !verifying {
+        control::revert(c);
+        return;
+    }
+    let caller: Address = c.interpreter.input.target_address().0.0;
+    let scope = u8::try_from(scope).unwrap_or(u8::MAX);
+    FRAMES.with(|f| {
+        if let Some(f) = f.borrow_mut().as_mut() {
+            f.approvals.push((caller, scope));
+        }
+    });
+    control::ret(c);
+}
+
+thread_local! {
+    static VERIFYING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 /// `MULFIELD(a, b)`, `a` on top: the product in `GF(2^192)` ([`crate::field`]), 10 gas. Allowed in the
 /// pure context.
 fn mul_field<W: InterpreterTypes, H: ?Sized>(mut c: InstructionContext<'_, H, W>) {
@@ -144,6 +182,21 @@ fn mul_field<W: InterpreterTypes, H: ?Sized>(mut c: InstructionContext<'_, H, W>
 
 fn halt<W: InterpreterTypes, H: ?Sized>(c: InstructionContext<'_, H, W>) {
     c.interpreter.halt(InstructionResult::InvalidFEOpcode);
+}
+
+/// The instructions that halt in a static context: those that change state, as EIP-214 lists them, but
+/// `CALL` with a value, which this chain lets through.
+const STATIC_HALTS: &[u8] = &[0x55, 0x5d, 0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xf0, 0xf5, 0xff];
+
+/// Where a call runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Run {
+    /// As any call.
+    Plain,
+    /// A `VERIFY` frame's: static, and `APPROVE` allowed.
+    Verify,
+    /// EIP-8141's pure context.
+    Pure,
 }
 
 /// The instructions that halt in the pure context, `STATICCALL` among them even to a precompile.
@@ -190,7 +243,7 @@ pub(crate) fn call(
     value: u128,
     data: &[u8],
     gas: u64,
-    pure: bool,
+    context: Run,
 ) -> Call {
     let from = revm::primitives::Address::from(from);
     let nonce = db.cache.accounts.get(&from).map_or(0, |a| a.info.nonce);
@@ -213,6 +266,8 @@ pub(crate) fn call(
             cfg.spec = SpecId::CANCUN;
             cfg.chain_id = block.chain_id;
             cfg.disable_nonce_check = true;
+            // A `SENDER` frame's caller is the sender, which may have code.
+            cfg.disable_eip3607 = true;
         })
         .modify_block_chained(|b| {
             b.gas_limit = u64::MAX;
@@ -224,12 +279,18 @@ pub(crate) fn call(
     evm.instruction.insert_instruction(0xb0, tx_param);
     evm.instruction.insert_instruction(0xb4, has_claim);
     evm.instruction.insert_instruction(0x1f, mul_field);
-    if pure {
-        for &op in PURE_HALTS {
-            evm.instruction.insert_instruction(op, halt);
-        }
+    evm.instruction.insert_instruction(0xaa, approve);
+    let halts = match context {
+        Run::Plain => &[][..],
+        Run::Verify => STATIC_HALTS,
+        Run::Pure => PURE_HALTS,
+    };
+    for &op in halts {
+        evm.instruction.insert_instruction(op, halt);
     }
+    VERIFYING.with(|v| v.set(context == Run::Verify));
     let result = evm.transact_commit(tx);
+    VERIFYING.with(|v| v.set(false));
     if let Some(a) = db.cache.accounts.get_mut(&from) {
         a.info.nonce = nonce;
     }

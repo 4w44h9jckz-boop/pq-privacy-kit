@@ -1,7 +1,7 @@
 //! The chain: accounts, frame transactions run by the draft's rules, logs and blobs.
 use crate::{
-    blob,
-    evm::{self, Block, Call, Frames},
+    blob, contracts,
+    evm::{self, Block, Call, Frames, Run},
     tx::{
         APPROVE_EXECUTION, APPROVE_PAYMENT, APPROVE_SCOPE_MASK, ATOMIC_BATCH_FLAG, Address, COLD_ACCOUNT_ACCESS,
         DEFAULT_ACCOUNT, ENTRY_POINT, FrameTx, LEANPCS_SCHEME, LEANPCS_VERIFIER, LEANSPHINCS_VERIFIER, Mode,
@@ -172,7 +172,8 @@ pub struct Chain {
 }
 
 impl Chain {
-    /// A chain with the draft's two protocol verifiers, a base fee of 1 gwei and a blob base fee of 1 wei.
+    /// A chain with the draft's two protocol verifiers and EIP-7997's factory, a base fee of 1 gwei and a
+    /// blob base fee of 1 wei.
     #[must_use]
     pub fn new(chain_id: u64) -> Self {
         let mut c = Self {
@@ -188,6 +189,8 @@ impl Chain {
         };
         c.add_verifier(SECP256K1_VERIFIER, 3_000, Arc::new(|_, i| verifiers::secp256k1(i)));
         c.add_verifier(LEANSPHINCS_VERIFIER, 23_500, Arc::new(|_, i| verifiers::leansphincs(i)));
+        c.install(contracts::FACTORY, &hex::decode(contracts::FACTORY_CODE).expect("hex"));
+        c.state.account(contracts::FACTORY).nonce = 1;
         c
     }
 
@@ -266,7 +269,7 @@ impl Chain {
         let deployer = [0xde; 20];
         let block = self.block_env();
         let nonce = self.nonce(deployer);
-        let c = evm::call(&mut self.state.db, block, deployer, None, 0, init_code, 30_000_000, false);
+        let c = evm::call(&mut self.state.db, block, deployer, None, 0, init_code, 30_000_000, Run::Plain);
         assert!(c.ok, "deployment failed: {}", hex(&c.output));
         self.state.account(deployer).nonce = nonce + 1;
         c.created.expect("an address")
@@ -276,14 +279,14 @@ impl Chain {
     #[must_use]
     pub fn view(&self, to: Address, data: &[u8]) -> Call {
         let mut db = self.state.db.clone();
-        evm::call(&mut db, self.block_env(), [0xca; 20], Some(to), 0, data, 30_000_000, false)
+        evm::call(&mut db, self.block_env(), [0xca; 20], Some(to), 0, data, 30_000_000, Run::Plain)
     }
 
     /// Runs `to`'s code on `input` in the pure context, changing nothing.
     #[must_use]
     pub fn pure_call(&self, to: Address, input: &[u8], gas: u64) -> Call {
         let mut db = self.state.db.clone();
-        evm::call(&mut db, self.block_env(), ENTRY_POINT, Some(to), 0, input, gas, true)
+        evm::call(&mut db, self.block_env(), ENTRY_POINT, Some(to), 0, input, gas, Run::Pure)
     }
 
     /// Every log so far.
@@ -460,7 +463,7 @@ impl Chain {
         let max_cost = required + tip;
 
         let before = self.state.clone();
-        let frames = Frames { tx: tx.clone(), sig_hash_40: h, claims: tx.claims(&h), index: 0 };
+        let frames = Frames { tx: tx.clone(), sig_hash_40: h, claims: tx.claims(&h), index: 0, approvals: vec![] };
         let (run, _) = evm::with_frames(frames, || self.run(tx, &h, max_cost));
         let (receipts, payer, logs) = match run {
             Ok(r) => r,
@@ -637,11 +640,29 @@ impl Chain {
                 if holds { Ok((f.gas, vec![])) } else { fail(f.gas) }
             }
             _ if self.is_protocol_verifier(&target) => fail(f.gas),
-            Mode::Verify => {
-                if self.state.has_code(target) {
-                    // A contract that validates with APPROVE: not modelled here.
-                    return fail(f.gas);
+            Mode::Verify if self.state.has_code(target) && !self.state.keys.contains_key(&target) => {
+                // The account's code, as a static call from `ENTRY_POINT` on a copy of the state: only
+                // `APPROVE` has an effect, applied here once the call has succeeded.
+                let mut db = self.state.db.clone();
+                let block = self.block_env();
+                evm::take_approvals();
+                let c = evm::call(&mut db, block, ENTRY_POINT, Some(target), 0, &f.data, f.gas - entry, Run::Verify);
+                let approvals = evm::take_approvals();
+                let gas = entry + c.gas;
+                if !c.ok {
+                    return Err((gas, c.output));
                 }
+                match approvals.last() {
+                    None => Ok((gas, vec![])),
+                    Some(&(by, scope))
+                        if by == target && self.approve(tx, f.flags, target, scope, max_cost, approved, payer) =>
+                    {
+                        Ok((gas, vec![]))
+                    }
+                    Some(_) => fail(gas),
+                }
+            }
+            Mode::Verify => {
                 let scope = f.flags & APPROVE_SCOPE_MASK;
                 let (verifier, key) = self.account_key(target);
                 let reads = if self.state.keys.contains_key(&target) { 2 * 2_100 } else { 0 };
@@ -649,24 +670,11 @@ impl Chain {
                 if scope == 0 || !f.data.is_empty() || f.gas < gas || !tx.proves_key(h, &verifier, &key) {
                     return fail(gas);
                 }
-                // APPROVE(scope).
-                let execution = scope & APPROVE_EXECUTION != 0;
-                let payment = scope & APPROVE_PAYMENT != 0;
-                if execution && (*approved || target != tx.sender) {
-                    return fail(gas);
+                if self.approve(tx, f.flags, target, scope, max_cost, approved, payer) {
+                    Ok((gas, vec![]))
+                } else {
+                    fail(gas)
                 }
-                if payment && (payer.is_some() || self.balance(target) < max_cost || !(*approved || execution)) {
-                    return fail(gas);
-                }
-                if execution {
-                    *approved = true;
-                }
-                if payment {
-                    self.state.account(tx.sender).nonce += 1;
-                    self.state.account(target).balance -= U256::from(max_cost);
-                    *payer = Some(target);
-                }
-                Ok((gas, vec![]))
             }
             Mode::Sender | Mode::Default => {
                 if f.mode == Mode::Sender && !*approved {
@@ -689,11 +697,54 @@ impl Chain {
                     return fail(entry);
                 }
                 let block = self.block_env();
-                let c =
-                    evm::call(&mut self.state.db, block, from, Some(target), f.value, &f.data, f.gas - entry, false);
+                let c = evm::call(
+                    &mut self.state.db,
+                    block,
+                    from,
+                    Some(target),
+                    f.value,
+                    &f.data,
+                    f.gas - entry,
+                    Run::Plain,
+                );
                 if c.ok { Ok((entry + c.gas, c.logs)) } else { Err((entry + c.gas, c.output)) }
             }
         }
+    }
+
+    /// `APPROVE(scope)` by `target` in a `VERIFY` frame with `flags`, as the draft's instruction behaves:
+    /// whether it took effect.
+    #[allow(clippy::too_many_arguments)]
+    fn approve(
+        &mut self,
+        tx: &FrameTx,
+        flags: u8,
+        target: Address,
+        scope: u8,
+        max_cost: u128,
+        approved: &mut bool,
+        payer: &mut Option<Address>,
+    ) -> bool {
+        if scope == 0 || scope & !(flags & APPROVE_SCOPE_MASK) != 0 {
+            return false;
+        }
+        let execution = scope & APPROVE_EXECUTION != 0;
+        let payment = scope & APPROVE_PAYMENT != 0;
+        if execution && (*approved || target != tx.sender) {
+            return false;
+        }
+        if payment && (payer.is_some() || self.balance(target) < max_cost || !(*approved || execution)) {
+            return false;
+        }
+        if execution {
+            *approved = true;
+        }
+        if payment {
+            self.state.account(tx.sender).nonce += 1;
+            self.state.account(target).balance -= U256::from(max_cost);
+            *payer = Some(target);
+        }
+        true
     }
 
     /// "Set-key operation".

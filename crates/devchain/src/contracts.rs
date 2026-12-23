@@ -1,7 +1,14 @@
-//! The contracts a stealth payment uses, at the addresses they have on every chain that has them:
-//! ERC-5564's announcer and ERC-6538's registry, as kem-agi vendors their CC0 reference
-//! implementations, built with solc 0.8.30 and the optimizer (`tools/contracts.py` checks that).
+//! Contracts at the addresses they have on every chain that has them. EIP-7997's factory is on every
+//! chain this crate makes. A stealth payment also uses ERC-5564's announcer and ERC-6538's registry, as
+//! kem-agi vendors their CC0 reference implementations, built with solc 0.8.30 and the optimizer
+//! (`tools/contracts.py` checks that).
 use crate::{Chain, tx::Address};
+
+/// EIP-7997's deterministic `CREATE2` factory.
+pub const FACTORY: Address = hex20("4e59b44847b379578588920cA78FbF26c0B4956C");
+/// Its runtime code, as EIP-7997 gives it: calldata is a 32-byte salt and then the initcode; it returns
+/// the created address, 20 bytes, or reverts.
+pub const FACTORY_CODE: &str = "7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe03601600081602082378035828234f58015156039578182fd5b8082525050506014600cf3";
 
 /// ERC-5564's announcer.
 pub const ANNOUNCER: Address = hex20("55649E01B5Df198D18D95b5cc5051630cfD45564");
