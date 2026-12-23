@@ -5,13 +5,14 @@
 > `main`.
 
 Status: **draft v3, 2026-12-23.** v3 adds private lookups for key lists and channel payments, and the
-blob form of a channel (Sections 2 and 6.2), records phases 2 to 6, and proposes rotation defaults
+blob form of a channel (Sections 2 and 6.2), records phases 2 to 7, and proposes rotation defaults
 (Section 6.1). v2 separated who may spend from the pool's circuit, after the ethresear.ch post on private
 account abstraction (Section 5.1). v1 added a post-quantum pool shaped like Railgun. The owner's answers up
 to round 4 are in Section 11. What is still open is in Section 10, each item with a default. Kit code so
 far: interfaces, and viewing, spending, keys and lookups on the vendored code; a frame-transaction
-carrier, a local chain with leanPCS proof frames, the stealth run of phase 4, and the pool's circuits,
-contract and run of phases 5 and 6. `spikes/` on this branch
+carrier, a local chain with leanPCS proof frames, the stealth run of phase 4, the pool's circuits,
+contract and run of phases 5 and 6, and phase 7's two carrier forms, Row Z's account and the gas records.
+`spikes/` on this branch
 holds the feasibility check behind Section 5.
 
 ## TL;DR
@@ -41,7 +42,10 @@ seed derives every key (Section 6). Phase 4 is done: on a local chain with EIP-8
 Alice pays Bob three ways and Carol once, and both find, claim and sweep every payment through the kit
 alone. Phases 5 and 6 are done: the pool's two circuits prove on leanPCS, and on the same chain Alice
 shields to Bob, Bob pays Carol and Carol withdraws, each transfer with a transfer proof and an approval
-proof, and twelve refusal tests. Phase 7, aggregation and accounts, is next.
+proof, and twelve refusal tests. Phase 7 is done: a transaction carries its leanSPHINCS proofs inline
+or in the block's aggregate with the same authorizations, a Row Z account opens with a leanPCS proof, and
+one command checks every transaction's gas and length and every contract's code. Phase 8, TypeScript and
+Wasm, is next.
 
 ## 1. Sources
 
@@ -380,7 +384,7 @@ Each vendored tree keeps its own `vectors/` directory, because scheme3 and schem
 | 4, **done** | stealth address, end to end | pay, pay again (channel memo), scan, claim (Row M), sweep, through the kit's interface only. On ERC-8441 first, then on the agile suites. The key list and the channel's payments read through private lookups; one payment in the blob form | the run passes on a chain with frame transactions | the example calls a vendored crate directly |
 | 5, **done** | the pool's circuit | the two statements of Section 5.1 as a specification, vectors from an independent generator, the circuits, a prover crate | every vector passes, and a planted fault in each constraint is caught | a 2-in-2-out transfer needs more than 2^22 rows |
 | 6, **done** | the pool, end to end | contracts for the tree, nullifiers, shield, transfer and unshield; notes delivered in the KEM envelope | Alice shields to Bob, Bob transfers to Carol, Carol unshields, on a local chain, and each contract check of Section 5 has a refusal test | a flow needs a classical key to keep funds or privacy safe |
-| 7 | aggregation and accounts | the `Carrier` forms; Row Z's claim as a proof frame; pinned bytecode and gas records | gas is reproduced by one `--check` command | the same authorization cannot move between carriers unchanged |
+| 7, **done** | aggregation and accounts | the `Carrier` forms; Row Z's claim as a proof frame; pinned bytecode and gas records | gas is reproduced by one `--check` command | the same authorization cannot move between carriers unchanged |
 | 8 | TypeScript + Wasm | the package, using kem-agi's proved KEM modules where they exist | all vectors pass in Node and in a browser, and it drives both examples | a KEM call reaches code other than the named module |
 | 9 | conformance kit | kem-agi's checklist extended from viewing to spending, membership, proofs, keys and aggregation | it passes both examples and catches a planted fault in each module | a team has to read the runner's source to write an adapter |
 | 10 | release v0.1 | tagged revision, packages, integrator guide | a fresh clone runs both examples from the guide alone | — |
@@ -426,6 +430,84 @@ Publishing packages, opening pull requests in the source repositories, commissio
   messages, 6,772-byte signatures, 23,500 gas). The kit's `TxDigest` became 40 bytes.
 - **leanSPHINCS exists in Rust**, in leanPCS (`crates/upstream/lean_sphincs`). Row M uses it instead of
   scheme666's SLH-DSA stand-in. Key generation takes 1.3 s; one key signs at most 130,687 times.
+
+### Phase 7 record
+
+Done on 2026-12-23, at `82dc786`. What the phase added:
+
+- **Two carrier forms** (`carrier::frame::Form`). Inline, every proof is in its frame. Aggregated, each
+  leanSPHINCS proof frame is carried elided and its proof goes beside the transaction in
+  `rlp([tx, [[record, proof], ...]])`, the content of EIP-8288's wrapper in mode 0. Both forms have the
+  same signature hash and transaction hash. The local chain includes a block of wrappers:
+  - it checks each proof once;
+  - the proven records must be exactly those the block's transactions depend on (EIP-8288's union check);
+  - each stripped frame pays 30,000 gas, as a leanPCS frame pays `PCS_GAS`.
+
+  Only leanSPHINCS proofs are stripped. A secp256k1 proof is 65 bytes, and a leanPCS frame is what its PIOP
+  contract runs on. Where the drafts give no encoding for a record, the kit's is in `spec/interfaces.md`.
+- **Accounts with code.** On the local chain, `APPROVE` works in a `VERIFY` frame and reverts elsewhere,
+  and EIP-7997's factory is at genesis.
+- **Row Z's claim as a proof frame** (`spec/row-z.md`):
+  - A sender pays row `0xf4` to an address that the factory would deploy from `C` and the payment's
+    secret. The receiver lists `C` first in its agile meta-address.
+  - The 137-byte account opens with a leanPCS proof of `msk` and `ss`: 2 Keccak-f, 226,770 rows of 2^18,
+    0.6 s, and a 1.2 MB statement file.
+  - The proof designates a leanSPHINCS key `K` for that account on that chain, and `K` signs every
+    transaction.
+- **Records.** `examples/records/records.json` holds the gas and length of every transaction of both
+  examples in both forms, and the code of the ten contracts they use.
+  `RUSTFLAGS="-C target-cpu=native" cargo run --release -p pqkit-records -- --check` reproduces them, and CI
+  runs it. Lengths and code match exactly. Gas matches within 0.1%, because fresh randomness in calldata
+  changes the number of zero bytes; the largest change seen was 48 gas.
+
+| step | inline | aggregated |
+|---|---|---|
+| claiming a Row M account | 356,440 gas, 7,182 bytes | 124,224 gas, 411 bytes |
+| sweeping it | 344,744 gas, 6,983 bytes | 77,821 gas, 210 bytes |
+| Dave opens a Row Z account and sweeps it | 397,296 gas, 7,726 bytes | 178,915 gas, 956 bytes |
+| Bob pays Carol in the pool | 377,178 gas, 4,013 bytes | the same, within 0.1% |
+
+The Row Z PIOP contract is deployed once per chain, for 1,056,192 gas. A pool transfer carries leanPCS
+frames only, so its two forms cost the same.
+
+**Departures from the drafts.**
+
+- scheme666 gives Row Z a codeless address (EIP-26508). EIP-8141's draft has no codeless accounts, so the
+  kit deploys a contract through EIP-7997's factory.
+- scheme666 binds the proof to the claim's signature hash. An account's code cannot read that hash, and
+  v5z's two 32-byte public words cannot hold its 40 bytes. So the proof designates a key, and the key signs
+  each transaction. That costs a leanSPHINCS signature per transaction: 23,600 gas and 6,772 bytes inline,
+  or stripped to the aggregate.
+- A Row Z account's first transaction deploys its own sender, and EIP-8141's draft keeps such a transaction
+  out of the public mempool.
+
+**Tests.** A Row Z account refuses, in both forms:
+
+- a thief's key with the right proof;
+- the proof alone, or the key alone;
+- a 39-byte key.
+
+Two sends from one account carry one proof. The chain also refuses:
+
+- an elided frame outside a block;
+- a proof that does not verify;
+- a dependency that nothing proves, and a proof that nothing depends on.
+
+**A bug from phase 6, found by CI.** chalametpir_client 0.8.0 refused a query when adding its indicator
+carried past 2^32, about three queries in 2^12 for 300 rows. The queries it did send were biased: the
+key's filter positions never held a value below the indicator, so repeated lookups of one key would
+narrow a server's candidates to that key. The kit now builds the client from its sources with a numbered
+patch that adds modulo 2^32, like the rest of its arithmetic. A test makes 2^16 lookups.
+
+"Would show it wrong" did not happen. `examples/stealth/tests/carriers.rs` signs once and sends the same
+authorizations in both forms, and both example runs take the same steps in both forms.
+
+Not built:
+
+- EIP-8288's aggregation proof: the chain checks each proof directly;
+- its wrapper beyond the proofs, and mempool rules;
+- a leanPCS statement that takes the signature hash as its message, which would drop the second key;
+- Row Z in a profile.
 
 ### Phase 6 record
 
