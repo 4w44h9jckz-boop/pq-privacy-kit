@@ -7,7 +7,7 @@
 Status: **draft v2, 2026-12-23.** v2 separates who may spend from the pool's circuit, after the
 ethresear.ch post on private account abstraction (Section 5.1). v1 added a post-quantum pool shaped
 like Railgun. The owner's answers up to round 3 are in Section 11. What is still open
-is in Section 10, each item with a default. No kit code exists yet. `spikes/` on this branch holds
+is in Section 10, each item with a default. Kit code so far is interfaces only. `spikes/` on this branch holds
 the feasibility check behind Section 5.
 
 ## TL;DR
@@ -31,7 +31,8 @@ the proof part (*checked here*, Section 5). A second proof of 0.23 s and the sam
 spend, so the device that proves the transfer does not need the spending key (Section 5.1). leanPCS is unreviewed and needs protocol changes that are
 not live, so v0.1 runs on a local chain.
 
-**State.** Phase 0 is done: this repository is now in git's SHA-1 format (Section 9). Phase 1 is next.
+**State.** Phases 0 and 1 are done: the repository is in git's SHA-1 format, and the interfaces and
+profiles are written and tested (Section 4). Phase 2, vendoring, is next.
 
 ## 1. Sources
 
@@ -107,63 +108,37 @@ Reading the code also showed three mismatches that only appear when the pieces m
 
 ## 4. Interfaces
 
-These are sketches for phase 1 to settle. All of them take bytes and return bytes. None reads a
-chain, stores a key or opens a network connection.
+Settled in phase 1. The traits are in `crates/interfaces`, and `spec/interfaces.md` and
+`spec/profiles.md` explain them (branch `claude/sleepy-turing-p4zkto` until it is merged). Four flows
+run through the traits alone as tests: a stealth address, a pool shaped like Railgun, a pool with an
+association set and a fixed-amount pool. The modules behind those tests are toys.
 
-```rust
-/// Viewing: deliver a secret to a receiver, and find it again.
-trait Viewing {
-    fn send(&self, to: &ReceiverKeys, st: SenderState) -> Result<(Notification, Secret, SenderState)>;
-    fn scan(&self, key: &ScanKey, st: ScanState, n: &Notification) -> Result<(Option<Found>, ScanState)>;
-}
-
-/// Spending: turn the delivered secret into something only the receiver can move.
-trait Spending {
-    fn target(&self, spend_pk: &[u8], s: &Secret) -> Result<Target>;       // an address or a note
-    fn first_spend(&self, k: &SpendRoot, f: &Found, tx: &TxBody) -> Result<Authorization>;
-    fn later_spend(&self, k: &SpendRoot, f: &Found, tx: &TxBody) -> Result<Authorization>;
-}
-
-/// Proof: one statement under one proof system.
-trait Statement { type Public; type Witness; }
-trait ProofSystem<S: Statement> {
-    const ZERO_KNOWLEDGE: bool;
-    fn prove(&self, p: &S::Public, w: &S::Witness) -> Result<Proof>;
-    fn verify(&self, p: &S::Public, proof: &Proof) -> bool;
-}
-
-/// Aggregation: how an authorization reaches the chain.
-trait Carrier { fn package(&self, a: &Authorization) -> Result<OnChain>; } // inline, proof frame, dependency
-```
+Writing the flows changed the first sketch in six places. The main ones: sending needs two steps,
+because the note is sealed to an address that depends on the secret; an account and a note need
+different spending traits; and who may spend became a module of its own (Section 5.1).
 
 Design rules:
 
-- **`Secret` carries its derivation family and its profile id.** This stops mismatch 2 from
-  becoming a wrong address.
-- **State goes in and comes out.** A channel sender must store its next counter before it sends,
-  so `send` returns the new state together with the bytes.
-- **`ZERO_KNOWLEDGE` is part of the type.** leanVM's Row Z proof is not zero knowledge, and the
-  kit must refuse to use it where privacy depends on it.
+- **`Secret` carries its derivation family.** This stops mismatch 2 from becoming a wrong address.
+- **State goes in and comes out.** A channel sender must store its next counter before it sends, so a
+  notification is only released after the caller has saved the state.
+- **Zero knowledge is part of the type.** leanVM's Row Z proof is not zero knowledge, and code that
+  needs privacy does not compile with it.
 - **Names of protocols never appear in a module**, only in profiles.
 
-### The profile
+**Profiles.** kem-agi's `delivery-profile/v1` describes the viewing layer, and its id is a hash of its
+content. `kit-profile/v1` adds the other modules. It is a file format of this repository, not a proposed
+ERC (Q6). `tools/check_profiles.py` computes from the parts what a profile needs and whether it is
+post-quantum, and refuses a file that promises more.
 
-kem-agi's `delivery-profile/v1` already describes the viewing layer, and its id is a hash of its
-content. The kit adds a thin wrapper, `kit-profile/v1`:
+**Two gaps in the source drafts.** They were met while writing the profiles, and the kit's own delivery
+profiles work around both:
 
-```json
-{
-  "delivery":    "<delivery-profile id, or none>",
-  "spending":    ["0x03"],
-  "membership":  "none",
-  "proof":       "none",
-  "aggregation": ["inline"],
-  "keys":        "<key tree id>",
-  "pq_status":   { "viewing": "hybrid", "spending": "after the claim", "proof": "not used" }
-}
-```
-
-The wrapper is a file format of this repository, not a proposed ERC (Q6).
+1. kem-agi's delivery profile lists spending schemes `0x01` and `0x02`, so a sender skips Row M's
+   `0x03`. Adding it gives the profile a new id.
+2. The agile envelope seals the note to `address(spend_pk + tweak * G)`, which does not exist when the
+   listed key is a hash, as in Row Z. Sealing it to the paid address gives the same value for today's
+   rows and works for both.
 
 ## 5. The pool: a post-quantum circuit shaped like Railgun's
 
@@ -335,7 +310,7 @@ Each vendored tree keeps its own `vectors/` directory, because scheme3 and schem
 | # | phase | output | done when | would show it wrong |
 |---|---|---|---|---|
 | 0, **done** | setup (owner) | repository recreated as SHA-1, both branches moved | a test crate depends on the kit by git revision | — |
-| 1 | interfaces and profiles, on paper | Section 4 settled; kit profiles for ERC-8441, a channel, the agile suites and the pool; draft profiles for Privacy Pools and Tornado-style | all four protocols' flows are written with the interfaces alone | a module has to name a protocol, or a flow needs a step no interface has |
+| 1, **done** | interfaces and profiles, on paper | Section 4 settled; kit profiles for ERC-8441, a channel, the agile suites and the pool; draft profiles for Privacy Pools and Tornado-style | all four protocols' flows are written with the interfaces alone | a module has to name a protocol, or a flow needs a step no interface has |
 | 2 | vendoring | `tools/vendor.py`, lock file, first patch, CI | the 190 tests pass from vendored copies, and an edited vendored file fails CI | a source cannot be composed without editing it by hand |
 | 3 | keys | the key tree, label registry, capability types | every vendored vector still passes through the tree | an existing derivation cannot be a leaf of one tree |
 | 4 | stealth address, end to end | pay, pay again (channel memo), scan, claim (Row M), sweep, through the kit's interface only. On ERC-8441 first, then on the agile suites | the run passes on a chain with frame transactions | the example calls a vendored crate directly |
@@ -353,8 +328,9 @@ them. Proving in a browser is not part of phase 8: whether leanPCS's prover runs
 **After v0.1**, in this order by default:
 
 1. **Tornado-style**: the pool's circuit without values, transfers or note delivery.
-2. **Privacy Pools**: the pool plus a second membership proof for the association set. At 2^22 rows
-   that proof competes with the note's own path for space.
+2. **Privacy Pools**: the pool plus a second membership proof for the association set. By
+   the formula in `spec/interfaces.md`, 1 input and 2 outputs with two trees of 2^20 leaves take 32
+   permutations, as many as the pool's transfer, so it should fit. Not built.
 3. **The policy authority** of Section 5.1, as soon as the keystore's program is published and its
    proofs are zero knowledge. It replaces the authority's proof only.
 4. **Railgun itself**: offering the circuit and the KEM envelope upstream, which is Railgun's
