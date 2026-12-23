@@ -4,6 +4,11 @@
 //! claim and its length. So the call fixes, before anything is signed, which claims the transaction
 //! will prove ([`Slot`]) and how long each proof is. A secp256k1 authorization signs the first 32
 //! bytes, a leanSPHINCS one all 40.
+//!
+//! A leanPCS proof frame ([`Slot::leanpcs`]) claims a message of its own, a statement's public values and
+//! the bound they were proved for, and holds the statement and the transcript. Its statement's file does
+//! not go in the transaction: [`FrameTx::package_with_files`] hands it back, for whoever aggregates the
+//! block.
 use crate::rlp::{Rlp, uint};
 use pqkit_interfaces::{
     Error, TxDigest,
@@ -28,6 +33,12 @@ const fn short(n: u16) -> Address {
 pub const SECP256K1_VERIFIER: Address = short(0x81a1);
 /// `LEANSPHINCS_VERIFIER`, provisional.
 pub const LEANSPHINCS_VERIFIER: Address = short(0x81a3);
+/// `LEANPCS_VERIFIER`. The leanPCS draft leaves the address open; this is the one its model uses.
+pub const LEANPCS_VERIFIER: Address = short(0x12);
+/// `PCS_GAS`, paid for each leanPCS proof frame beside the frames' gas and the floor.
+pub const PCS_GAS: u64 = 5_000;
+/// A leanPCS frame's bytes after its claim: the 40-byte statement and the 248-byte transcript.
+pub const LEANPCS_PROOF: u32 = 288;
 /// Approval of payment and execution, for a `VERIFY` frame.
 pub const APPROVE_ALL: u8 = 0x3;
 /// The atomic batch flag.
@@ -88,16 +99,17 @@ impl Frame {
     }
 }
 
-/// A claim the transaction will prove: the verifier, the key, and the length of the proof.
+/// A claim the transaction will prove: the verifier, the key, the message, and the length of the proof.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slot {
     /// The verifier.
     pub verifier: Address,
     /// The key, as the claim holds it.
     pub key: Vec<u8>,
-    /// 32 or 40: the signature hash of that length is the message.
-    pub msg: u8,
-    /// The proof's length.
+    /// The message, as the claim holds it: 32 or 40 zero bytes stand for the signature hash of that
+    /// length. Key and message together are at most 128 bytes, `HASCLAIM`'s limit.
+    pub msg: Vec<u8>,
+    /// The proof's length in the frame.
     pub proof: u32,
     /// The frame's gas.
     pub gas: u64,
@@ -113,11 +125,41 @@ impl Slot {
             LEANSPHINCS_VERIFIER if key.len() == 40 => (40, 6_772, 23_600),
             _ => return None,
         };
-        Some(Self { verifier, key: key.to_vec(), msg, proof, gas })
+        Some(Self { verifier, key: key.to_vec(), msg: vec![0; msg], proof, gas })
+    }
+
+    /// A leanPCS proof frame: the PIOP contract at `piop` returns a statement for the public values `y`
+    /// proved for `bound`. `gas` covers the contract's run; the chain charges what it uses.
+    #[must_use]
+    pub fn leanpcs(piop: Address, y: &[u8; 32], bound: &[u8; 32], gas: u64) -> Self {
+        Self {
+            verifier: LEANPCS_VERIFIER,
+            key: [&[0; 12][..], &piop].concat(),
+            msg: [&y[..], bound].concat(),
+            proof: LEANPCS_PROOF,
+            gas,
+        }
+    }
+
+    /// Whether the message is the signature hash, so that an authorization signs the transaction.
+    fn signs(&self) -> bool {
+        matches!(self.msg.len(), 32 | 40) && self.msg.iter().all(|b| *b == 0)
+    }
+
+    /// Whether the floor counts the proof's bytes at the lower rate.
+    fn native_proof(&self) -> bool {
+        [SECP256K1_VERIFIER, LEANSPHINCS_VERIFIER].contains(&self.verifier)
+    }
+
+    /// What an authorization for this slot holds as its public values: the key, or for a message of
+    /// its own, the key and the message.
+    #[must_use]
+    pub fn public(&self) -> Vec<u8> {
+        if self.signs() { self.key.clone() } else { [&self.key[..], &self.msg].concat() }
     }
 
     fn claim(&self) -> Vec<u8> {
-        [&[self.key.len() as u8, self.msg][..], &self.key, &vec![0; usize::from(self.msg)]].concat()
+        [&[self.key.len() as u8, self.msg.len() as u8][..], &self.key, &self.msg].concat()
     }
 
     fn frame(&self, proof: Option<&[u8]>) -> Rlp {
@@ -196,7 +238,8 @@ impl Call {
             standard += 4 * (tokens(&claim) + 4 * u64::from(s.proof)) + s.gas;
             let mut encoded = Vec::new();
             s.frame(Some(&vec![0; s.proof as usize])).encode(&mut encoded);
-            floor += 64 * (encoded.len() as u64 - u64::from(s.proof)) + 48 * u64::from(s.proof);
+            let native = if s.native_proof() { u64::from(s.proof) } else { 0 };
+            floor += 64 * (encoded.len() as u64 - native) + 48 * native;
         }
         for f in &self.frames {
             standard += 4 * tokens(&f.data)
@@ -206,7 +249,8 @@ impl Call {
             frame_rlp(f.mode as u8, f.flags, f.target.as_ref(), f.gas, f.value, f.data.clone()).encode(&mut encoded);
             floor += 64 * encoded.len() as u64;
         }
-        standard.max(floor)
+        let pcs = self.slots.iter().filter(|s| s.verifier == LEANPCS_VERIFIER).count() as u64;
+        standard.max(floor) + PCS_GAS * pcs
     }
 
     /// What the payer pays at most, with a tip of zero.
@@ -220,6 +264,52 @@ impl Call {
 #[derive(Debug, Clone, Copy, Default)]
 pub struct FrameTx;
 
+impl FrameTx {
+    /// The transaction with its proofs, and the statement files of its leanPCS frames, in slot order.
+    ///
+    /// A slot whose message is the signature hash takes an authorization for its key and this call's
+    /// digest, with a proof of the slot's length. A slot with a message of its own takes one whose public
+    /// values are the key and the message; it was made for whatever its prover bound it to. A leanPCS
+    /// authorization's data is the frame's proof and then the statement's file.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::Malformed`] if a slot has no authorization that fits it.
+    pub fn package_with_files(
+        &self,
+        call: &Call,
+        authorizations: &[Authorization],
+    ) -> Result<(Vec<u8>, Vec<Vec<u8>>), Error> {
+        let digest = self.digest(call);
+        let mut files = Vec::new();
+        let proofs = call
+            .slots
+            .iter()
+            .map(|s| {
+                let public = s.public();
+                let a = authorizations
+                    .iter()
+                    .find(|a| a.verifier == s.verifier && a.public == public)
+                    .ok_or(Error::Malformed)?;
+                let (proof, file) = a.data.split_at_checked(s.proof as usize).ok_or(Error::Malformed)?;
+                let ok = if s.verifier == LEANPCS_VERIFIER {
+                    !file.is_empty()
+                } else {
+                    file.is_empty() && (!s.signs() || a.tx == digest)
+                };
+                if !ok {
+                    return Err(Error::Malformed);
+                }
+                if !file.is_empty() {
+                    files.push(file.to_vec());
+                }
+                Ok(proof)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok((call.rlp(Some(&proofs)), files))
+    }
+}
+
 impl Carrier for FrameTx {
     type Call = Call;
 
@@ -231,21 +321,13 @@ impl Carrier for FrameTx {
         TxDigest(out)
     }
 
+    /// [`FrameTx::package_with_files`], for a call with no leanPCS frame: the transaction alone would
+    /// leave out statement files the chain needs, so such a call is [`Error::Malformed`] here.
     fn package(&self, call: &Call, authorizations: &[Authorization]) -> Result<Vec<u8>, Error> {
-        let digest = self.digest(call);
-        let proofs = call
-            .slots
-            .iter()
-            .map(|s| {
-                let a = authorizations
-                    .iter()
-                    .find(|a| a.verifier == s.verifier && a.public == s.key)
-                    .ok_or(Error::Malformed)?;
-                let ok = a.tx == digest && a.data.len() == s.proof as usize;
-                ok.then_some(a.data.as_slice()).ok_or(Error::Malformed)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(call.rlp(Some(&proofs)))
+        if call.slots.iter().any(|s| s.verifier == LEANPCS_VERIFIER) {
+            return Err(Error::Malformed);
+        }
+        self.package_with_files(call, authorizations).map(|(bytes, _)| bytes)
     }
 }
 
@@ -287,5 +369,42 @@ mod tests {
         let mut c2 = c.clone();
         c2.frames[1].value = 6;
         assert_ne!(FrameTx.digest(&c2), d);
+    }
+
+    #[test]
+    fn a_leanpcs_slot_takes_its_own_message_and_hands_back_the_file() {
+        let mut c = call();
+        let slot = Slot::leanpcs([5; 20], &[6; 32], &[7; 32], 50_000);
+        assert_eq!(slot.claim().len(), 98);
+        assert_eq!(slot.claim()[..2], [32, 64]);
+        c.slots.insert(0, slot.clone());
+        let d = FrameTx.digest(&c);
+        let sig = Authorization {
+            verifier: SECP256K1_VERIFIER.to_vec(),
+            public: c.slots[1].key.clone(),
+            tx: d,
+            data: vec![1; 65],
+        };
+        // Made for whatever the prover bound it to, not this digest.
+        let pcs = Authorization {
+            verifier: LEANPCS_VERIFIER.to_vec(),
+            public: [&slot.key[..], &slot.msg].concat(),
+            tx: TxDigest([7; 40]),
+            data: [vec![2; 288], vec![3; 1000]].concat(),
+        };
+        let (bytes, files) = FrameTx.package_with_files(&c, &[sig.clone(), pcs.clone()]).unwrap();
+        assert_eq!(files, vec![vec![3; 1000]]);
+        assert!(bytes.windows(288).any(|w| w == [2; 288]));
+        assert_eq!(FrameTx.package(&c, &[sig.clone(), pcs.clone()]), Err(Error::Malformed), "it would drop the file");
+        // Another message, the key alone, or no file: no fit.
+        let other = Authorization { public: [&slot.key[..], &[6; 32], &[8; 32]].concat(), ..pcs.clone() };
+        let bare = Authorization { public: slot.key.clone(), ..pcs.clone() };
+        let no_file = Authorization { data: vec![2; 288], ..pcs.clone() };
+        for a in [other, bare, no_file] {
+            assert_eq!(FrameTx.package_with_files(&c, &[sig.clone(), a]), Err(Error::Malformed));
+        }
+        // The frame's dependency and its bytes at the full floor rate.
+        let without = Call { slots: c.slots[1..].to_vec(), ..c.clone() };
+        assert!(c.max_gas() >= without.max_gas() + 50_000 + PCS_GAS);
     }
 }
