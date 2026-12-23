@@ -19,6 +19,15 @@ jobs:
       - run: python3 tools/check_profiles.py
       - run: python3 tools/check_profiles.py --selftest
       - run: python3 -I tools/vectors/keys.py | diff - crates/keys/tests/leaves.json
+  contracts:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          curl -sSL -o solc https://github.com/ethereum/solidity/releases/download/v0.8.30/solc-static-linux
+          echo "f3e987dc6ecebd4bd350c48edcbc320b46cf9e3109bd3fc3d88f1acaf4c428f7  solc" | sha256sum -c
+          chmod +x solc
+      - run: SOLC=./solc python3 tools/contracts.py check
   rust:
     runs-on: ubuntu-24.04
     steps:

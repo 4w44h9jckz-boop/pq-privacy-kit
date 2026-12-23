@@ -1,0 +1,23 @@
+[package]
+name = "pqkit-devchain"
+version = "0.0.0"
+description = "A local chain for the kit's end-to-end runs: EIP-8141 frame transactions on revm, native verifiers, blobs"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+revm = { version = "=27.1.0", default-features = false, features = ["std"] }
+k256 = { workspace = true, features = ["ecdsa"] }
+sha2.workspace = true
+sha3.workspace = true
+lean_sphincs.workspace = true
+hex = { workspace = true, features = ["std"] }
+c-kzg = { version = "=2.1.8", default-features = false, features = ["ethereum_kzg_settings", "std"] }
+
+[dev-dependencies]
+hex = { workspace = true, features = ["std"] }
+
+[lints]
+workspace = true

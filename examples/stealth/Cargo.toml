@@ -1,0 +1,23 @@
+[package]
+name = "pqkit-example-stealth"
+version = "0.0.0"
+description = "Stealth payments end to end on a local chain with frame transactions, through the kit's crates only"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+# Only the kit's own crates: the example never reaches a vendored crate directly.
+[dependencies]
+pqkit-interfaces.workspace = true
+pqkit-keys.workspace = true
+pqkit-viewing.workspace = true
+pqkit-spending.workspace = true
+pqkit-pir.workspace = true
+pqkit-carrier.workspace = true
+pqkit-wallet.workspace = true
+pqkit-devchain.workspace = true
+zeroize.workspace = true
+
+[lints]
+workspace = true

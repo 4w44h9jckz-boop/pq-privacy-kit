@@ -1,0 +1,516 @@
+//! The chain: accounts, frame transactions run by the draft's rules, logs and blobs.
+use crate::{
+    blob,
+    evm::{self, Block, Call, Frames},
+    tx::{
+        APPROVE_EXECUTION, APPROVE_PAYMENT, APPROVE_SCOPE_MASK, ATOMIC_BATCH_FLAG, Address, DEFAULT_ACCOUNT,
+        ENTRY_POINT, FrameTx, LEANSPHINCS_VERIFIER, Mode, SECP256K1_VERIFIER, address_key, claim_length, resolve_claim,
+    },
+    verifiers,
+};
+use revm::{
+    database::{CacheDB, EmptyDB},
+    primitives::U256,
+    state::{AccountInfo, Bytecode},
+};
+use std::{collections::HashMap, sync::Arc};
+
+/// A protocol verifier: its gas, and its check of `claim ‖ proof`. It may run contract code in the
+/// pure context through [`Chain::pure_call`].
+pub type Native = Arc<dyn Fn(&Chain, &[u8]) -> bool + Send + Sync>;
+
+/// Why a transaction is not included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Invalid(pub &'static str);
+
+/// A log, with where it came from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Logged {
+    /// The block.
+    pub block: u64,
+    /// The transaction's hash.
+    pub tx: [u8; 32],
+    /// The frame.
+    pub frame: usize,
+    /// The contract that emitted it.
+    pub address: Address,
+    /// Its topics.
+    pub topics: Vec<[u8; 32]>,
+    /// Its data.
+    pub data: Vec<u8>,
+}
+
+/// A frame's receipt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FrameReceipt {
+    /// 0 failed, 1 succeeded, 2 skipped with its atomic batch.
+    pub status: u8,
+    /// Execution gas used.
+    pub gas: u64,
+    /// What a failed call returned.
+    pub revert: Vec<u8>,
+}
+
+/// An included transaction's receipt.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Receipt {
+    /// The transaction's hash.
+    pub hash: [u8; 32],
+    /// The block.
+    pub block: u64,
+    /// Who paid.
+    pub payer: Address,
+    /// Each frame.
+    pub frames: Vec<FrameReceipt>,
+    /// The gas the payer paid for.
+    pub gas_used: u64,
+    /// What the payer paid, in wei.
+    pub fee: u128,
+    /// The logs.
+    pub logs: Vec<Logged>,
+}
+
+#[derive(Clone, Default)]
+struct State {
+    db: CacheDB<EmptyDB>,
+    /// Keyed accounts: the verifier and key the default code holds for them at `KEY_SLOT`.
+    keys: HashMap<Address, (Address, Vec<u8>)>,
+}
+
+impl State {
+    fn account(&mut self, a: Address) -> &mut AccountInfo {
+        let a = a.into();
+        if !self.db.cache.accounts.contains_key(&a) {
+            self.db.insert_account_info(a, AccountInfo::default());
+        }
+        &mut self.db.cache.accounts.get_mut(&a).expect("inserted").info
+    }
+
+    fn balance(&self, a: Address) -> u128 {
+        self.db.cache.accounts.get(&revm::primitives::Address::from(a)).map_or(0, |x| x.info.balance.to::<u128>())
+    }
+
+    fn has_code(&self, a: Address) -> bool {
+        self.db
+            .cache
+            .accounts
+            .get(&revm::primitives::Address::from(a))
+            .and_then(|x| x.info.code.as_ref())
+            .is_some_and(|c| !c.is_empty())
+    }
+}
+
+/// A local chain with frame transactions.
+#[derive(Clone)]
+pub struct Chain {
+    /// `CHAINID`.
+    pub chain_id: u64,
+    /// The base fee per gas, in wei.
+    pub base_fee: u128,
+    /// The blob base fee per blob gas, in wei.
+    pub blob_base_fee: u128,
+    state: State,
+    block: u64,
+    logs: Vec<Logged>,
+    blobs: HashMap<[u8; 32], (u64, Vec<u8>)>,
+    verifiers: Vec<(Address, u64, Native)>,
+}
+
+impl Chain {
+    /// A chain with the draft's two protocol verifiers, a base fee of 1 gwei and a blob base fee of 1 wei.
+    #[must_use]
+    pub fn new(chain_id: u64) -> Self {
+        let mut c = Self {
+            chain_id,
+            base_fee: 1_000_000_000,
+            blob_base_fee: 1,
+            state: State::default(),
+            block: 1,
+            logs: vec![],
+            blobs: HashMap::new(),
+            verifiers: vec![],
+        };
+        c.add_verifier(SECP256K1_VERIFIER, 3_000, Arc::new(|_, i| verifiers::secp256k1(i)));
+        c.add_verifier(LEANSPHINCS_VERIFIER, 23_500, Arc::new(|_, i| verifiers::leansphincs(i)));
+        c
+    }
+
+    /// Adds a protocol verifier at `address`, as another EIP would.
+    pub fn add_verifier(&mut self, address: Address, gas: u64, verify: Native) {
+        self.verifiers.push((address, gas, verify));
+    }
+
+    fn block_env(&self) -> Block {
+        Block { number: self.block, timestamp: 1_700_000_000 + 12 * self.block, chain_id: self.chain_id }
+    }
+
+    /// The current block number: the next transaction's.
+    #[must_use]
+    pub fn block(&self) -> u64 {
+        self.block
+    }
+
+    /// Moves on by `n` empty blocks.
+    pub fn advance(&mut self, n: u64) {
+        self.block += n;
+    }
+
+    /// Gives `a` `wei` out of nowhere.
+    pub fn fund(&mut self, a: Address, wei: u128) {
+        let info = self.state.account(a);
+        info.balance += U256::from(wei);
+    }
+
+    /// `a`'s balance.
+    #[must_use]
+    pub fn balance(&self, a: Address) -> u128 {
+        self.state.balance(a)
+    }
+
+    /// `a`'s nonce.
+    #[must_use]
+    pub fn nonce(&self, a: Address) -> u64 {
+        self.state.db.cache.accounts.get(&revm::primitives::Address::from(a)).map_or(0, |x| x.info.nonce)
+    }
+
+    /// `a`'s code: a keyed account's is the indicator `0xef0101 ‖ DEFAULT_ACCOUNT`.
+    #[must_use]
+    pub fn code(&self, a: Address) -> Vec<u8> {
+        if self.state.keys.contains_key(&a) {
+            return [&[0xef, 0x01, 0x01][..], &DEFAULT_ACCOUNT].concat();
+        }
+        let info = self.state.db.cache.accounts.get(&revm::primitives::Address::from(a));
+        info.and_then(|x| x.info.code.as_ref()).map_or_else(Vec::new, |c| c.original_byte_slice().to_vec())
+    }
+
+    /// The key the default code authenticates `a` with: `(verifier, key)`.
+    #[must_use]
+    pub fn account_key(&self, a: Address) -> (Address, Vec<u8>) {
+        self.state.keys.get(&a).cloned().unwrap_or((SECP256K1_VERIFIER, address_key(&a).to_vec()))
+    }
+
+    /// Puts `code` at `a`, as genesis would.
+    pub fn install(&mut self, a: Address, code: &[u8]) {
+        let info = self.state.account(a);
+        info.code = Some(Bytecode::new_raw(code.to_vec().into()));
+        info.code_hash = info.code.as_ref().expect("set").hash_slow();
+    }
+
+    /// Deploys `init_code` from a genesis account, outside any frame transaction.
+    ///
+    /// # Panics
+    ///
+    /// If the creation fails.
+    pub fn deploy(&mut self, init_code: &[u8]) -> Address {
+        let deployer = [0xde; 20];
+        let block = self.block_env();
+        let nonce = self.nonce(deployer);
+        let c = evm::call(&mut self.state.db, block, deployer, None, 0, init_code, 30_000_000, false);
+        assert!(c.ok, "deployment failed: {}", hex(&c.output));
+        self.state.account(deployer).nonce = nonce + 1;
+        c.created.expect("an address")
+    }
+
+    /// A call that changes nothing, as `eth_call`.
+    #[must_use]
+    pub fn view(&self, to: Address, data: &[u8]) -> Call {
+        let mut db = self.state.db.clone();
+        evm::call(&mut db, self.block_env(), [0xca; 20], Some(to), 0, data, 30_000_000, false)
+    }
+
+    /// Runs `to`'s code on `input` in the pure context, changing nothing.
+    #[must_use]
+    pub fn pure_call(&self, to: Address, input: &[u8], gas: u64) -> Call {
+        let mut db = self.state.db.clone();
+        evm::call(&mut db, self.block_env(), ENTRY_POINT, Some(to), 0, input, gas, true)
+    }
+
+    /// Every log so far.
+    #[must_use]
+    pub fn logs(&self) -> &[Logged] {
+        &self.logs
+    }
+
+    /// A blob by its versioned hash, while it is served.
+    #[must_use]
+    pub fn blob(&self, versioned_hash: &[u8; 32]) -> Option<&[u8]> {
+        let (block, b) = self.blobs.get(versioned_hash)?;
+        (self.block <= block + blob::SERVED_BLOCKS).then_some(b.as_slice())
+    }
+
+    /// Includes the transaction encoded as `bytes`, as a node takes it from the network.
+    ///
+    /// # Errors
+    ///
+    /// [`Invalid`] if the bytes are not a frame transaction, or as [`Self::submit_with_blobs`].
+    pub fn submit_raw(&mut self, bytes: &[u8], blobs: &[Vec<u8>]) -> Result<Receipt, Invalid> {
+        let tx = FrameTx::decode(bytes).ok_or(Invalid("encoding"))?;
+        self.submit_with_blobs(&tx, blobs)
+    }
+
+    /// Includes `tx` in a block of its own, or says why it is invalid and changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// [`Invalid`] with the rule it breaks.
+    pub fn submit(&mut self, tx: &FrameTx) -> Result<Receipt, Invalid> {
+        self.submit_with_blobs(tx, &[])
+    }
+
+    /// Includes `tx` with its blobs, in the order of its versioned hashes.
+    ///
+    /// # Errors
+    ///
+    /// [`Invalid`] with the rule it breaks.
+    pub fn submit_with_blobs(&mut self, tx: &FrameTx, blobs: &[Vec<u8>]) -> Result<Receipt, Invalid> {
+        tx.check().map_err(Invalid)?;
+        if tx.chain_id != self.chain_id {
+            return Err(Invalid("chain id"));
+        }
+        if tx.nonce != self.nonce(tx.sender) {
+            return Err(Invalid("nonce"));
+        }
+        if blobs.len() != tx.blob_hashes.len() {
+            return Err(Invalid("blob count"));
+        }
+        for (b, h) in blobs.iter().zip(&tx.blob_hashes) {
+            if blob::commitment(b).map(|c| blob::versioned_hash(&c)) != Some(*h) {
+                return Err(Invalid("blob does not match its versioned hash"));
+            }
+        }
+        let h = tx.sig_hash_40().ok_or(Invalid("claim"))?;
+        let max_gas = u128::from(tx.max_gas());
+        let blob_fee = tx.blob_hashes.len() as u128 * 131_072 * self.blob_base_fee;
+        let required = max_gas * self.base_fee + blob_fee;
+        if tx.max_fee < required {
+            return Err(Invalid("max fee below the base fees"));
+        }
+        let tip = (tx.max_priority_fee_per_gas * max_gas).min(tx.max_fee - required);
+        let max_cost = required + tip;
+
+        let before = self.state.clone();
+        let frames = Frames { tx: tx.clone(), sig_hash_40: h, claims: tx.claims(&h), index: 0 };
+        let (run, _) = evm::with_frames(frames, || self.run(tx, &h, max_cost));
+        let (receipts, payer, logs) = match run {
+            Ok(r) => r,
+            Err(e) => {
+                self.state = before;
+                return Err(e);
+            }
+        };
+        let hash = tx.hash().expect("hashed above");
+        let executed: u64 = receipts.iter().map(|r| r.gas).sum();
+        let gas_used = (tx.intrinsic_gas() + executed).max(tx.floor_gas());
+        let fee = u128::from(gas_used) * (self.base_fee + tip / max_gas) + blob_fee;
+        self.state.account(payer).balance += U256::from(max_cost - fee);
+        let logs: Vec<Logged> = logs
+            .into_iter()
+            .map(|(frame, l)| Logged {
+                block: self.block,
+                tx: hash,
+                frame,
+                address: l.address.0.0,
+                topics: l.data.topics().iter().map(|t| t.0).collect(),
+                data: l.data.data.to_vec(),
+            })
+            .collect();
+        self.logs.extend(logs.iter().cloned());
+        for (b, h) in blobs.iter().zip(&tx.blob_hashes) {
+            self.blobs.insert(*h, (self.block, b.clone()));
+        }
+        let receipt = Receipt { hash, block: self.block, payer, frames: receipts, gas_used, fee, logs };
+        self.block += 1;
+        Ok(receipt)
+    }
+
+    fn native(&self, a: &Address) -> Option<&(Address, u64, Native)> {
+        self.verifiers.iter().find(|v| v.0 == *a)
+    }
+
+    /// The frames, in order. On success: the frames' receipts, the payer, and the logs by frame.
+    #[allow(clippy::type_complexity)]
+    fn run(
+        &mut self,
+        tx: &FrameTx,
+        h: &[u8; 40],
+        max_cost: u128,
+    ) -> Result<(Vec<FrameReceipt>, Address, Vec<(usize, revm::primitives::Log)>), Invalid> {
+        let mut approved = false;
+        let mut payer: Option<Address> = None;
+        let mut warm = vec![tx.sender];
+        let mut receipts: Vec<FrameReceipt> = vec![];
+        let mut logs: Vec<(usize, revm::primitives::Log)> = vec![];
+        let mut batch: Option<(State, usize, usize)> = None; // state, first frame, logs before
+        let mut skip = false;
+        for (i, f) in tx.frames.iter().enumerate() {
+            evm::set_index(i);
+            let in_batch =
+                f.flags & ATOMIC_BATCH_FLAG != 0 || (i > 0 && tx.frames[i - 1].flags & ATOMIC_BATCH_FLAG != 0);
+            if in_batch && batch.is_none() {
+                batch = Some((self.state.clone(), i, logs.len()));
+            }
+            if skip {
+                receipts.push(FrameReceipt { status: 2, gas: 0, revert: vec![] });
+            } else {
+                let target = tx.target(f);
+                let entry = if f.mode == Mode::Proof {
+                    if self.native(&target).is_some() { 100 } else { 2_600 }
+                } else if warm.contains(&target) {
+                    100
+                } else {
+                    warm.push(target);
+                    2_600
+                };
+                let frame_state = self.state.clone();
+                let outcome = if f.gas < entry {
+                    Err((f.gas, vec![]))
+                } else {
+                    self.frame(tx, i, h, entry, max_cost, &mut approved, &mut payer)
+                };
+                match outcome {
+                    Ok((gas, frame_logs)) => {
+                        logs.extend(frame_logs.into_iter().map(|l| (i, l)));
+                        receipts.push(FrameReceipt { status: 1, gas: gas.min(f.gas), revert: vec![] });
+                    }
+                    Err((gas, revert)) => {
+                        match f.mode {
+                            Mode::Proof => return Err(Invalid("a claim does not hold")),
+                            Mode::Verify => return Err(Invalid("a verify frame failed")),
+                            _ => {}
+                        }
+                        self.state = frame_state;
+                        receipts.push(FrameReceipt { status: 0, gas: gas.min(f.gas), revert });
+                        if let Some((state, first, logs_before)) = batch.take() {
+                            self.state = state;
+                            logs.truncate(logs_before);
+                            skip = f.flags & ATOMIC_BATCH_FLAG != 0;
+                            batch = Some((self.state.clone(), first, logs.len()));
+                        }
+                    }
+                }
+            }
+            if f.flags & ATOMIC_BATCH_FLAG == 0 {
+                batch = None;
+                skip = false;
+            }
+        }
+        let payer = payer.ok_or(Invalid("no frame approved payment"))?;
+        Ok((receipts, payer, logs))
+    }
+
+    /// One frame. `Ok` with its gas and logs, or `Err` with its gas and revert data.
+    #[allow(clippy::too_many_arguments, clippy::type_complexity)]
+    fn frame(
+        &mut self,
+        tx: &FrameTx,
+        i: usize,
+        h: &[u8; 40],
+        entry: u64,
+        max_cost: u128,
+        approved: &mut bool,
+        payer: &mut Option<Address>,
+    ) -> Result<(u64, Vec<revm::primitives::Log>), (u64, Vec<u8>)> {
+        let f = &tx.frames[i];
+        let target = tx.target(f);
+        let fail = |gas: u64| Err((gas, vec![]));
+        let native = self.native(&target).cloned();
+        match f.mode {
+            Mode::Proof => {
+                let end = claim_length(&f.data).expect("checked");
+                let input = [resolve_claim(&f.data, h).expect("checked"), f.data[end..].to_vec()].concat();
+                let holds = match native {
+                    Some((_, gas, verify)) => f.gas >= entry + gas && verify(self, &input),
+                    None if self.state.has_code(target) && !self.state.keys.contains_key(&target) => {
+                        self.pure_call(target, &input, f.gas - entry).ok
+                    }
+                    None => false,
+                };
+                if holds { Ok((f.gas, vec![])) } else { fail(f.gas) }
+            }
+            _ if native.is_some() => fail(f.gas),
+            Mode::Verify => {
+                if self.state.has_code(target) {
+                    // A contract that validates with APPROVE: not modelled here.
+                    return fail(f.gas);
+                }
+                let scope = f.flags & APPROVE_SCOPE_MASK;
+                let (verifier, key) = self.account_key(target);
+                let reads = if self.state.keys.contains_key(&target) { 2 * 2_100 } else { 0 };
+                let gas = entry + reads;
+                if scope == 0 || !f.data.is_empty() || f.gas < gas || !tx.proves_key(h, &verifier, &key) {
+                    return fail(gas);
+                }
+                // APPROVE(scope).
+                let execution = scope & APPROVE_EXECUTION != 0;
+                let payment = scope & APPROVE_PAYMENT != 0;
+                if execution && (*approved || target != tx.sender) {
+                    return fail(gas);
+                }
+                if payment && (payer.is_some() || self.balance(target) < max_cost || !(*approved || execution)) {
+                    return fail(gas);
+                }
+                if execution {
+                    *approved = true;
+                }
+                if payment {
+                    self.state.account(tx.sender).nonce += 1;
+                    self.state.account(target).balance -= U256::from(max_cost);
+                    *payer = Some(target);
+                }
+                Ok((gas, vec![]))
+            }
+            Mode::Sender | Mode::Default => {
+                if f.mode == Mode::Sender && !*approved {
+                    return fail(f.gas);
+                }
+                let from = if f.mode == Mode::Sender { tx.sender } else { ENTRY_POINT };
+                if f.mode == Mode::Sender
+                    && target == tx.sender
+                    && !self.state.has_code(target)
+                    && f.data.first() == Some(&0x01)
+                {
+                    return self.set_key(tx, h, entry);
+                }
+                if f.mode == Mode::Sender
+                    && target == tx.sender
+                    && !self.state.has_code(target)
+                    && matches!(f.data.first(), Some(0x00 | 0x02))
+                {
+                    // Set-delegate and vouch: not modelled here.
+                    return fail(entry);
+                }
+                let block = self.block_env();
+                let c =
+                    evm::call(&mut self.state.db, block, from, Some(target), f.value, &f.data, f.gas - entry, false);
+                if c.ok { Ok((entry + c.gas, c.logs)) } else { Err((entry + c.gas, c.output)) }
+            }
+        }
+    }
+
+    /// "Set-key operation".
+    fn set_key(
+        &mut self,
+        tx: &FrameTx,
+        h: &[u8; 40],
+        entry: u64,
+    ) -> Result<(u64, Vec<revm::primitives::Log>), (u64, Vec<u8>)> {
+        let data = &tx.frames[evm::index()].data;
+        let keyed = self.state.keys.contains_key(&tx.sender);
+        let gas = entry + if keyed { 2 * 2_100 + 2 * 5_000 } else { 9_000 + 2 * 22_100 };
+        if !(53..=85).contains(&data.len()) {
+            return Err((entry, vec![]));
+        }
+        let (old_verifier, old_key) = self.account_key(tx.sender);
+        let verifier: Address = data[1..21].try_into().expect("20 bytes");
+        let key = &data[21..];
+        if !tx.proves_key(h, &old_verifier, &old_key) || !tx.proves_key(h, &verifier, key) {
+            return Err((entry, vec![]));
+        }
+        self.state.keys.insert(tx.sender, (verifier, key.to_vec()));
+        Ok((gas, vec![]))
+    }
+}
+
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}

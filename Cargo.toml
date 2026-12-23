@@ -6,6 +6,10 @@ members = [
     "crates/spending",
     "crates/pir",
     "crates/keys",
+    "crates/devchain",
+    "crates/carrier",
+    "crates/wallet",
+    "examples/stealth",
     # Vendored: see vendor/README.md. Never edited by hand.
     "vendor/scheme3/crates/core",
     "vendor/scheme3/crates/ec",
@@ -52,6 +56,9 @@ pqkit-viewing = { path = "crates/viewing" }
 pqkit-spending = { path = "crates/spending" }
 pqkit-keys = { path = "crates/keys" }
 pqkit-pir = { path = "crates/pir" }
+pqkit-devchain = { path = "crates/devchain" }
+pqkit-carrier = { path = "crates/carrier" }
+pqkit-wallet = { path = "crates/wallet" }
 
 # leanPCS (MIT or Apache-2.0), which its authors call unreviewed. Only the pinned commit is used.
 lean_sphincs = { git = "https://github.com/leanEthereum/leanPCS", rev = "e4725d84acf98c2667eb22498e2107ae2a49406f" }

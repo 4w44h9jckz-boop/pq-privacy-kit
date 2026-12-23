@@ -14,6 +14,10 @@ on the `PLAN` branch, which is never merged.
 | `crates/spending` | stealth accounts: the plain row, and Row M with a leanSPHINCS key under EIP-8141 |
 | `crates/keys` | one 64-byte wallet seed for all of them, and the list of every label |
 | `crates/pir` | private lookups of key lists and channel payments, checked against a root |
+| `crates/carrier` | EIP-8141 frame transactions: the digest a key signs, and the bytes a wallet sends |
+| `crates/wallet` | the wallet's guard, its signers and its randomness |
+| `crates/devchain` | a local chain for tests: revm with EIP-8141's frame transactions, verifiers and blobs |
+| `examples/stealth` | Alice pays Bob and Carol on the local chain, and they find, claim and sweep every payment |
 | `profiles/` | which modules each protocol uses, and what that needs and gives |
 | `spec/interfaces.md` | how the modules fit together, and the pool's note |
 | `spec/profiles.md` | the profile format and its rules |
@@ -34,3 +38,10 @@ python3 tools/vendor.py check
 ```bash
 tools/lint.sh
 ```
+
+```bash
+cargo run -p pqkit-example-stealth
+```
+
+`tools/contracts.py` checks that the vendored contracts' bytecode is what solc 0.8.30 makes of their
+source; CI downloads that solc and runs it.

@@ -7,7 +7,7 @@ use pqkit_interfaces::{
     viewing::{Note, Notification, Viewing},
 };
 use pqsa_channel::{
-    pairwise::Chain,
+    pairwise::{Chain, Window},
     sap::{self, Memo, ScannerChannels, SenderChannel},
 };
 use zeroize::Zeroizing;
@@ -17,6 +17,43 @@ pub const SCHEME_ID: u64 = sap::SCHEME_ID;
 
 /// Where a sender's record holds the chain key of its next counter ([`SenderChannel::to_bytes`]).
 const CHAIN_KEY: core::ops::Range<usize> = 33..65;
+
+/// Where a scanner's record holds the chain key at the window's lowest counter, and where its window
+/// starts ([`pqsa_channel::sap::ScannerChannel::to_bytes`]).
+const SCANNER_KEY: core::ops::Range<usize> = 33..65;
+const SCANNER_WINDOW: usize = 98;
+
+/// A receiver's empty book of channels.
+#[must_use]
+pub fn book() -> ScannerChannels {
+    ScannerChannels::default()
+}
+
+/// The addresses that the next payments on the receiver's channels can go to: one for each counter a
+/// channel still tries. A receiver looks these up instead of reading every memo, and a private lookup
+/// keeps them from the server.
+#[must_use]
+pub fn upcoming(channels: &ScannerChannels) -> Vec<[u8; 20]> {
+    let mut out = vec![];
+    for c in channels.iter() {
+        let record = c.to_bytes();
+        let (Ok(key), Ok(window)) =
+            (<Bytes32>::try_from(&record[SCANNER_KEY]), Window::from_bytes(&record[SCANNER_WINDOW..]))
+        else {
+            continue;
+        };
+        let chain = Chain::resume(c.lowest_counter(), Zeroizing::new(key));
+        for counter in window.candidates() {
+            let address = chain.secret_at(sap::DS_PAYMENT, counter).and_then(|s| {
+                let offset = sap::offset_of(&s).ok()?;
+                let point = pqsa_ec::add_points(&c.spending(), &pqsa_ec::public_point(&offset).ok()?).ok()?;
+                Some(pqsa_ec::address_of(&point))
+            });
+            out.extend(address);
+        }
+    }
+    out
+}
 
 /// Delivers on a channel both sides hold.
 #[derive(Debug, Clone, Copy, Default)]

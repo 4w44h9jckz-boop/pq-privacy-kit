@@ -53,6 +53,18 @@ impl AsRef<Secret> for Candidate {
     }
 }
 
+/// Reads a 1,634-byte ERC-8441 meta-address, as a registry holds it.
+#[must_use]
+pub fn decode(bytes: &[u8]) -> Option<MetaAddress> {
+    MetaAddress::from_bytes(bytes)
+}
+
+/// The spending key every payment to `meta` derives from, the channel's included.
+#[must_use]
+pub fn spending(meta: &MetaAddress) -> CompressedPoint {
+    meta.spending
+}
+
 impl Viewing for Hybrid {
     type Receiver = MetaAddress;
     type SendState = ();

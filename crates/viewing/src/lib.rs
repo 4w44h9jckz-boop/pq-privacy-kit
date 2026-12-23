@@ -17,6 +17,7 @@ pub mod announcer;
 pub mod blob;
 pub mod channel;
 pub mod hybrid;
+pub mod registry;
 pub mod suites;
 
 use pqkit_interfaces::{Family, viewing::Notification};

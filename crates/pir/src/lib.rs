@@ -23,7 +23,7 @@ pub mod directory;
 pub mod memos;
 
 use chalametpir_client::Client as PirClient;
-use chalametpir_common::params::SEED_BYTE_LEN;
+pub use chalametpir_common::params::SEED_BYTE_LEN;
 use chalametpir_server::Server as PirServer;
 use pqkit_interfaces::{
     Bytes32, Error,
@@ -57,6 +57,13 @@ fn levels(leaves: Vec<Bytes32>) -> Vec<Vec<Bytes32>> {
         out.push(next);
     }
     out
+}
+
+/// The root of the table of `rows`, as anyone who has the rows computes it.
+#[must_use]
+pub fn root(rows: &BTreeMap<Vec<u8>, Vec<u8>>) -> Bytes32 {
+    let tree = levels(rows.iter().map(|(k, v)| leaf(k, v)).collect());
+    tree[tree.len() - 1][0]
 }
 
 /// What every client of a table needs, published by its server. Anyone can rebuild all of it from the

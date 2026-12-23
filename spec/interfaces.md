@@ -158,3 +158,42 @@ can deny that a key exists but cannot make up a value.
 The server still sees how many queries come and when, so a wallet sends the same number at fixed times.
 Lookups do not help to find payments to oneself: every announcement has to be tried with the viewing key.
 ChalametPIR calls itself a research prototype.
+
+## The carrier and the local chain
+
+`carrier` turns a call into an EIP-8141 frame transaction: the frames the wallet asks for, one verify frame
+per key that has to approve, and a proof frame per key that holds its claim and signature. `digest` is the
+40-byte signature hash, and `package` puts the signatures in and checks each against the slot it was made
+for. `devchain` is written apart from it, from the same draft, so a test that sends the one to the other
+checks both.
+
+`devchain` runs revm with the draft's rules around it: claims, the default account and its set-key call,
+the two native verifiers, `HASCLAIM` and `TXPARAM`, approval of payment, the intrinsic and floor gas,
+fees, atomic batches, blobs with KZG commitments and the time they are served. It deploys the vendored
+announcer and registry from their build output at their canonical addresses. It does not model state gas,
+`APPROVE` from contract code, `FRAMEDATALOAD`, `FRAMEDATACOPY`, `FRAMEPARAM`, `BLOBHASH`, delegation,
+vouching, or the exact gas of account access; its figures are the draft's rules applied to these
+transactions, not a client's.
+
+## The stealth run
+
+`examples/stealth` uses nothing but the kit's crates. Alice pays Bob three ways and Carol once; they find
+every payment, claim the account with a leanSPHINCS key, and sweep it:
+
+| step | gas | bytes sent |
+|---|---|---|
+| Bob registers a 1,634-byte ERC-8441 meta-address | 1,237,046 | 2,019 |
+| a payment and its announcement, opening a channel | 143,000 | 2,154 |
+| a payment on the channel, with a 1-byte announcement | 38,488 | 520 |
+| a payment with the ciphertext in a blob | 44,696 | 650 |
+| Carol registers a 31-byte commitment to her 2,865-byte key list | 44,378 | 384 |
+| a payment under the first suite Carol's list offers | 112,280 | 1,673 |
+| claiming an account: set-key, proved by the old key and the new | 356,440 | 7,182 |
+| sweeping it, signed by leanSPHINCS | 344,744 | 6,983 |
+
+The floor of 48 gas per byte of a 6,772-byte leanSPHINCS signature is 325,056 gas of each claim and
+sweep. Alice reads Bob's meta-address and Carol's list by private lookup; Bob finds the channel payment by
+looking up the next 20 addresses of the channel. Six tests show what is refused: a server that hands out
+another key, a key list that changed while the guard pauses changes, a list that does not match its
+commitment, an announcement whose address was changed, a sweep before the claim and a classical spend
+after it; and a blob found again after it was pruned and delivered from elsewhere.
