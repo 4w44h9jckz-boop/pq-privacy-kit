@@ -1,5 +1,5 @@
 //! The whole run, and the rule that the example reaches the vendored code only through the kit.
-use pqkit_example_stealth::{ETH, run};
+use pqkit_example_stealth::{ETH, Form, run, run_as};
 
 #[test]
 fn every_payment_is_found_claimed_and_swept() {
@@ -16,6 +16,29 @@ fn every_payment_is_found_claimed_and_swept() {
     // the swept accounts, which are below one thousandth of an ether each.
     assert!(swept[0].1 > 7 * ETH / 4 - 3 * ETH / 1_000 && swept[0].1 < 7 * ETH / 4, "{swept:?}");
     assert!(swept[1].1 > ETH - ETH / 1_000 && swept[1].1 < ETH, "{swept:?}");
+}
+
+/// The same run with leanSPHINCS proofs in the block's aggregate: the same steps, the same bytes where no
+/// proof leaves, and claims and sweeps without the floor on 6,772 bytes.
+#[test]
+fn the_aggregated_form_takes_the_same_steps_for_less() {
+    let inline = run().unwrap();
+    let aggregated = run_as(Form::Aggregated).unwrap();
+    assert_eq!(aggregated.found, inline.found);
+    assert_eq!(inline.steps.len(), aggregated.steps.len());
+    for (i, a) in inline.steps.iter().zip(&aggregated.steps) {
+        assert_eq!(i.name, a.name);
+        println!("{:<28} {:>9} gas {:>6} bytes  ->  {:>9} gas {:>6} bytes", i.name, i.gas, i.bytes, a.gas, a.bytes);
+        if i.name.contains("/claim") || i.name.contains("/sweep") {
+            assert!(a.gas < i.gas / 2 && a.bytes < i.bytes / 10, "{i:?} {a:?}");
+        } else {
+            assert_eq!(a.bytes, i.bytes, "{}", i.name);
+        }
+    }
+    // Sweeps keep less back for fees.
+    for ((_, i), (_, a)) in inline.swept.iter().zip(&aggregated.swept) {
+        assert!(a > i);
+    }
 }
 
 #[test]

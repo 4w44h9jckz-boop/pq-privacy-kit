@@ -9,6 +9,12 @@
 //! the bound they were proved for, and holds the statement and the transcript. Its statement's file does
 //! not go in the transaction: [`FrameTx::package_with_files`] hands it back, for whoever aggregates the
 //! block.
+//!
+//! Two carriers take the same call and the same authorizations, because the signature hash elides every
+//! proof anyway. [`FrameTx`] puts each proof in its frame. [`Aggregated`] carries each leanSPHINCS frame
+//! elided, as the draft's `elide` writes it, and hands its proof, with the statement files, to whoever
+//! builds the block, in a wrapper beside the transaction. The block's aggregate then proves them once,
+//! and the transaction pays [`STRIPPED_GAS`] for each stripped proof instead of the floor on its bytes.
 use crate::rlp::{Rlp, uint};
 use pqkit_interfaces::{
     Error, TxDigest,
@@ -39,6 +45,16 @@ pub const LEANPCS_VERIFIER: Address = short(0x12);
 pub const PCS_GAS: u64 = 5_000;
 /// A leanPCS frame's bytes after its claim: the 40-byte statement and the 248-byte transcript.
 pub const LEANPCS_PROOF: u32 = 288;
+/// The verifiers whose proofs [`Aggregated`] strips: leanSPHINCS, the one signature EIP-8288 aggregates.
+/// secp256k1 proofs stay: 65 bytes cost less on the floor than a dependency would.
+pub const STRIPPABLE: [Address; 1] = [LEANSPHINCS_VERIFIER];
+/// What a stripped proof costs beside its frame's gas: EIP-8288's `dependency_proof_gas` for one
+/// leanSPHINCS dependency.
+pub const STRIPPED_GAS: u64 = 30_000;
+/// The leanPCS draft's `LEANPCS_SCHEME`, which starts a statement's dependency record.
+pub const LEANPCS_SCHEME: u8 = 0x12;
+/// The leanPCS draft's `PCS_VK_HASH`, which it leaves open: zero here.
+pub const PCS_VK_HASH: [u8; 32] = [0; 32];
 /// Approval of payment and execution, for a `VERIFY` frame.
 pub const APPROVE_ALL: u8 = 0x3;
 /// The atomic batch flag.
@@ -163,6 +179,21 @@ impl Slot {
         [&[self.key.len() as u8, self.msg.len() as u8][..], &self.key, &self.msg].concat()
     }
 
+    /// The claim as the verifier checks it, the signature hash in place of a zero message.
+    fn resolved(&self, digest: &TxDigest) -> Vec<u8> {
+        let mut claim = self.claim();
+        if self.signs() {
+            let at = 2 + self.key.len();
+            claim[at..].copy_from_slice(&digest.0[..self.msg.len()]);
+        }
+        claim
+    }
+
+    /// Whether [`Aggregated`] strips its proof.
+    fn stripped(&self) -> bool {
+        STRIPPABLE.contains(&self.verifier)
+    }
+
     fn frame(&self, proof: Option<&[u8]>) -> Rlp {
         let (flags, data) = match proof {
             Some(p) => (0, [self.claim(), p.to_vec()].concat()),
@@ -205,8 +236,9 @@ pub struct Call {
 }
 
 impl Call {
-    fn rlp(&self, proofs: Option<&[&[u8]]>) -> Vec<u8> {
-        let mut frames: Vec<Rlp> = self.slots.iter().enumerate().map(|(i, s)| s.frame(proofs.map(|p| p[i]))).collect();
+    /// The transaction, each slot with its proof or elided.
+    fn rlp(&self, proofs: &[Option<&[u8]>]) -> Vec<u8> {
+        let mut frames: Vec<Rlp> = self.slots.iter().zip(proofs).map(|(s, p)| s.frame(*p)).collect();
         frames.extend(
             self.frames
                 .iter()
@@ -226,21 +258,44 @@ impl Call {
         out
     }
 
-    /// The most gas the transaction may use: what a payer has to hold at `base_fee`, with a tip of zero,
-    /// is this times the base fee.
+    /// The most gas the transaction may use with every proof in its frame: what a payer has to hold at
+    /// `base_fee`, with a tip of zero, is this times the base fee.
     #[must_use]
     pub fn max_gas(&self) -> u64 {
+        self.gas(false)
+    }
+
+    /// The most gas it may use carried by [`Aggregated`], its leanSPHINCS proofs stripped. A call whose
+    /// `max_fee` covers only this cannot travel inline.
+    #[must_use]
+    pub fn max_gas_aggregated(&self) -> u64 {
+        self.gas(true)
+    }
+
+    fn gas(&self, aggregated: bool) -> u64 {
         let tokens = |d: &[u8]| d.iter().map(|b| if *b == 0 { 1u64 } else { 4 }).sum::<u64>();
         let n = (self.slots.len() + self.frames.len()) as u64;
         let mut standard = 9_000 + 475 * n;
         let mut floor = 9_000;
+        let mut dependencies = 0;
         for s in &self.slots {
             let claim = s.claim();
-            standard += 4 * (tokens(&claim) + 4 * u64::from(s.proof)) + s.gas;
+            let stripped = aggregated && s.stripped();
             let mut encoded = Vec::new();
+            if stripped {
+                standard += 4 * (tokens(&claim) + 4 * 4) + s.gas;
+                s.frame(None).encode(&mut encoded);
+                floor += 64 * encoded.len() as u64;
+                dependencies += STRIPPED_GAS;
+                continue;
+            }
+            standard += 4 * (tokens(&claim) + 4 * u64::from(s.proof)) + s.gas;
             s.frame(Some(&vec![0; s.proof as usize])).encode(&mut encoded);
             let native = if s.native_proof() { u64::from(s.proof) } else { 0 };
             floor += 64 * (encoded.len() as u64 - native) + 48 * native;
+            if s.verifier == LEANPCS_VERIFIER {
+                dependencies += PCS_GAS;
+            }
         }
         for f in &self.frames {
             standard += 4 * tokens(&f.data)
@@ -250,14 +305,74 @@ impl Call {
             frame_rlp(f.mode as u8, f.flags, f.target.as_ref(), f.gas, f.value, f.data.clone()).encode(&mut encoded);
             floor += 64 * encoded.len() as u64;
         }
-        let pcs = self.slots.iter().filter(|s| s.verifier == LEANPCS_VERIFIER).count() as u64;
-        standard.max(floor) + PCS_GAS * pcs
+        standard.max(floor) + dependencies
     }
 
-    /// What the payer pays at most, with a tip of zero.
+    /// What the payer pays at most with every proof inline, with a tip of zero.
     #[must_use]
     pub fn max_cost(&self, base_fee: u128, blob_base_fee: u128) -> u128 {
-        u128::from(self.max_gas()) * base_fee + self.blob_hashes.len() as u128 * 131_072 * blob_base_fee
+        u128::from(self.max_gas()) * base_fee + self.blob_fee(blob_base_fee)
+    }
+
+    /// [`Self::max_cost`] carried by [`Aggregated`].
+    #[must_use]
+    pub fn max_cost_aggregated(&self, base_fee: u128, blob_base_fee: u128) -> u128 {
+        u128::from(self.max_gas_aggregated()) * base_fee + self.blob_fee(blob_base_fee)
+    }
+
+    fn blob_fee(&self, blob_base_fee: u128) -> u128 {
+        self.blob_hashes.len() as u128 * 131_072 * blob_base_fee
+    }
+}
+
+/// A slot's proof, and its statement's file or nothing.
+type Fitted<'a> = (&'a [u8], &'a [u8]);
+
+/// Each slot's proof and, for a leanPCS slot, its statement's file, from the authorizations that fit.
+///
+/// A slot whose message is the signature hash takes an authorization for its key and this call's digest,
+/// with a proof of the slot's length. A slot with a message of its own takes one whose public values are
+/// the key and the message; it was made for whatever its prover bound it to. A leanPCS authorization's
+/// data is the frame's proof and then the statement's file.
+fn fit<'a>(call: &Call, digest: &TxDigest, authorizations: &'a [Authorization]) -> Result<Vec<Fitted<'a>>, Error> {
+    call.slots
+        .iter()
+        .map(|s| {
+            let public = s.public();
+            let a = authorizations
+                .iter()
+                .find(|a| a.verifier == s.verifier && a.public == public)
+                .ok_or(Error::Malformed)?;
+            let (proof, file) = a.data.split_at_checked(s.proof as usize).ok_or(Error::Malformed)?;
+            let ok = if s.verifier == LEANPCS_VERIFIER {
+                !file.is_empty()
+            } else {
+                file.is_empty() && (!s.signs() || a.tx == *digest)
+            };
+            if ok { Ok((proof, file)) } else { Err(Error::Malformed) }
+        })
+        .collect()
+}
+
+/// Which carrier a wallet sends with.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Form {
+    /// Every proof in its frame: [`FrameTx`].
+    #[default]
+    Inline,
+    /// leanSPHINCS proofs stripped to the block's aggregate: [`Aggregated`].
+    Aggregated,
+}
+
+impl Form {
+    /// What the payer of `call` pays at most in this form, with a tip of zero: its `max_fee` for these
+    /// base fees.
+    #[must_use]
+    pub fn max_cost(self, call: &Call, base_fee: u128, blob_base_fee: u128) -> u128 {
+        match self {
+            Self::Inline => call.max_cost(base_fee, blob_base_fee),
+            Self::Aggregated => call.max_cost_aggregated(base_fee, blob_base_fee),
+        }
     }
 }
 
@@ -268,11 +383,6 @@ pub struct FrameTx;
 impl FrameTx {
     /// The transaction with its proofs, and the statement files of its leanPCS frames, in slot order.
     ///
-    /// A slot whose message is the signature hash takes an authorization for its key and this call's
-    /// digest, with a proof of the slot's length. A slot with a message of its own takes one whose public
-    /// values are the key and the message; it was made for whatever its prover bound it to. A leanPCS
-    /// authorization's data is the frame's proof and then the statement's file.
-    ///
     /// # Errors
     ///
     /// [`Error::Malformed`] if a slot has no authorization that fits it.
@@ -281,33 +391,10 @@ impl FrameTx {
         call: &Call,
         authorizations: &[Authorization],
     ) -> Result<(Vec<u8>, Vec<Vec<u8>>), Error> {
-        let digest = self.digest(call);
-        let mut files = Vec::new();
-        let proofs = call
-            .slots
-            .iter()
-            .map(|s| {
-                let public = s.public();
-                let a = authorizations
-                    .iter()
-                    .find(|a| a.verifier == s.verifier && a.public == public)
-                    .ok_or(Error::Malformed)?;
-                let (proof, file) = a.data.split_at_checked(s.proof as usize).ok_or(Error::Malformed)?;
-                let ok = if s.verifier == LEANPCS_VERIFIER {
-                    !file.is_empty()
-                } else {
-                    file.is_empty() && (!s.signs() || a.tx == digest)
-                };
-                if !ok {
-                    return Err(Error::Malformed);
-                }
-                if !file.is_empty() {
-                    files.push(file.to_vec());
-                }
-                Ok(proof)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok((call.rlp(Some(&proofs)), files))
+        let fits = fit(call, &self.digest(call), authorizations)?;
+        let proofs: Vec<Option<&[u8]>> = fits.iter().map(|(p, _)| Some(*p)).collect();
+        let files = fits.iter().filter(|(_, f)| !f.is_empty()).map(|(_, f)| f.to_vec()).collect();
+        Ok((call.rlp(&proofs), files))
     }
 }
 
@@ -316,7 +403,7 @@ impl Carrier for FrameTx {
 
     fn digest(&self, call: &Call) -> TxDigest {
         let mut h = Shake256::default();
-        h.update(&call.rlp(None));
+        h.update(&call.rlp(&vec![None; call.slots.len()]));
         let mut out = [0; 40];
         h.finalize_xof().read(&mut out);
         TxDigest(out)
@@ -329,6 +416,54 @@ impl Carrier for FrameTx {
             return Err(Error::Malformed);
         }
         self.package_with_files(call, authorizations).map(|(bytes, _)| bytes)
+    }
+}
+
+/// EIP-8141's frame transaction as a block with an aggregate holds it: each leanSPHINCS proof frame
+/// elided, its proof beside the transaction in a wrapper for whoever builds the block, with the statement
+/// files of its leanPCS frames.
+///
+/// The wrapper is `rlp([tx, [[record, proof], ...]])`, the content of EIP-8288's wrapper in its mode
+/// `0`, one proof per dependency. A stripped proof's record is the verifier's address as a word, the
+/// claim as the verifier checks it, and the proof's length in 4 big-endian bytes: what EIP-8141's draft
+/// says an aggregate must bind, in the kit's encoding. A statement's record is the leanPCS draft's.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Aggregated;
+
+impl Carrier for Aggregated {
+    type Call = Call;
+
+    /// The same digest as [`FrameTx`]'s: an authorization moves between the two unchanged.
+    fn digest(&self, call: &Call) -> TxDigest {
+        FrameTx.digest(call)
+    }
+
+    /// The wrapper.
+    fn package(&self, call: &Call, authorizations: &[Authorization]) -> Result<Vec<u8>, Error> {
+        let digest = self.digest(call);
+        let fits = fit(call, &digest, authorizations)?;
+        let mut proofs = Vec::new();
+        let mut pairs = Vec::new();
+        for (s, (proof, file)) in call.slots.iter().zip(&fits) {
+            if s.stripped() {
+                let mut word = [0; 32];
+                word[12..].copy_from_slice(&s.verifier);
+                let record = [&word[..], &s.resolved(&digest), &s.proof.to_be_bytes()].concat();
+                pairs.push(Rlp::List(vec![Rlp::Bytes(record), Rlp::Bytes(proof.to_vec())]));
+                proofs.push(None);
+                continue;
+            }
+            if s.verifier == LEANPCS_VERIFIER {
+                let mut scheme = [0; 32];
+                scheme[31] = LEANPCS_SCHEME;
+                let record = [&scheme[..], &proof[..40], &PCS_VK_HASH].concat();
+                pairs.push(Rlp::List(vec![Rlp::Bytes(record), Rlp::Bytes(file.to_vec())]));
+            }
+            proofs.push(Some(*proof));
+        }
+        let mut out = Vec::new();
+        Rlp::List(vec![Rlp::Bytes(call.rlp(&proofs)), Rlp::List(pairs)]).encode(&mut out);
+        Ok(out)
     }
 }
 
@@ -407,5 +542,43 @@ mod tests {
         // The frame's dependency and its bytes at the full floor rate.
         let without = Call { slots: c.slots[1..].to_vec(), ..c.clone() };
         assert!(c.max_gas() >= without.max_gas() + 50_000 + PCS_GAS);
+    }
+
+    #[test]
+    fn one_set_of_authorizations_goes_inline_or_aggregated() {
+        let mut c = call();
+        let lean = Slot::native(&LEANSPHINCS_VERIFIER, &[8; 40]).unwrap();
+        c.slots.push(lean.clone());
+        let d = FrameTx.digest(&c);
+        assert_eq!(Aggregated.digest(&c), d);
+        let secp = Authorization {
+            verifier: SECP256K1_VERIFIER.to_vec(),
+            public: c.slots[0].key.clone(),
+            tx: d,
+            data: vec![1; 65],
+        };
+        let sig =
+            Authorization { verifier: LEANSPHINCS_VERIFIER.to_vec(), public: vec![8; 40], tx: d, data: vec![2; 6_772] };
+        let both = [secp.clone(), sig.clone()];
+
+        let inline = FrameTx.package(&c, &both).unwrap();
+        let wrapper = Aggregated.package(&c, &both).unwrap();
+        let record = [&[0; 12][..], &LEANSPHINCS_VERIFIER, &[40, 40], &[8; 40], &d.0, &6_772u32.to_be_bytes()].concat();
+        let pair = Rlp::List(vec![Rlp::Bytes(record), Rlp::Bytes(vec![2; 6_772])]);
+        let stripped = c.rlp(&[Some(&[1; 65][..]), None]);
+        let mut expected = Vec::new();
+        Rlp::List(vec![Rlp::Bytes(stripped.clone()), Rlp::List(vec![pair])]).encode(&mut expected);
+        assert_eq!(wrapper, expected);
+        assert!(inline.windows(6_772).any(|w| w == [2; 6_772]));
+        assert!(!stripped.windows(100).any(|w| w == [2; 100]), "the block's copy holds no proof");
+        assert!(stripped.windows(86).any(|w| w == [&lean.claim()[..], &6_772u32.to_be_bytes()].concat()));
+        // A signature for another transaction fits neither.
+        let stale = Authorization { tx: TxDigest([3; 40]), ..sig };
+        assert_eq!(Aggregated.package(&c, &[secp.clone(), stale.clone()]), Err(Error::Malformed));
+        assert_eq!(FrameTx.package(&c, &[secp, stale]), Err(Error::Malformed));
+        // The floor on 6,772 bytes gives way to one dependency.
+        assert!(c.max_gas() > c.max_gas_aggregated() + 200_000, "{} {}", c.max_gas(), c.max_gas_aggregated());
+        let without = Call { slots: c.slots[..1].to_vec(), ..c.clone() };
+        assert!(c.max_gas_aggregated() > without.max_gas() + STRIPPED_GAS);
     }
 }

@@ -93,6 +93,12 @@ impl Signer {
         Ok(Keccak256::digest(&p.as_bytes()[1..])[12..].try_into().expect("20 bytes"))
     }
 
+    /// A leanSPHINCS key from its 32-byte seed.
+    #[must_use]
+    pub fn lean_sphincs(seed: &[u8; 32]) -> Self {
+        Self::LeanSphincs(Box::new(LeanSphincs::keygen(seed)))
+    }
+
     /// The verifier and the key, as a claim holds them.
     ///
     /// # Errors

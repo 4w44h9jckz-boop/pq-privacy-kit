@@ -6,8 +6,9 @@
 //!
 //! Who pays the gas of a transfer is open (plan, Q15): here each owner sends from an ordinary account kept
 //! for gas alone, which the chain shows. The pool holds ether only.
-use pqkit_carrier::frame::{Call, Frame, FrameTx, Slot};
-use pqkit_devchain::{Chain, Invalid, Receipt};
+pub use pqkit_carrier::frame::Form;
+use pqkit_carrier::frame::{Aggregated, Call, Frame, FrameTx, Slot};
+use pqkit_devchain::{Chain, Invalid, Receipt, Wrapper};
 use pqkit_interfaces::{
     Bytes32, Error, Random, TxDigest,
     authority::Authority,
@@ -144,6 +145,9 @@ impl Systems {
 pub struct World {
     /// The chain.
     pub chain: Chain,
+    /// How transactions reach it. Aggregated, each transaction is a block of its own, its statement
+    /// files in its wrapper.
+    pub form: Form,
     /// The pool contract.
     pub pool: [u8; 20],
     /// The circuits.
@@ -180,9 +184,16 @@ pub fn reason(revert: &[u8]) -> String {
 }
 
 impl World {
-    /// A chain with the leanPCS verifier, the PIOP contracts, the `HASCLAIM` helper and the pool.
+    /// A chain with the leanPCS verifier, the PIOP contracts, the `HASCLAIM` helper and the pool, with
+    /// every proof inline.
     #[must_use]
     pub fn new(systems: Arc<Systems>) -> Self {
+        Self::with_form(systems, Form::Inline)
+    }
+
+    /// [`Self::new`], with transactions carried as `form` says.
+    #[must_use]
+    pub fn with_form(systems: Arc<Systems>, form: Form) -> Self {
         let mut chain = Chain::new(CHAIN_ID);
         chain.set_pcs(Arc::new(|file: &[u8]| prover::proven(file)));
         chain.install(CLAIMS, &contract::claims_code());
@@ -191,7 +202,7 @@ impl World {
         chain.install(TRANSFERS_TWO, &systems.two.system().piop_code());
         let args = contract::constructor(&CLAIMS, &APPROVALS, &TRANSFERS_ONE, &TRANSFERS_TWO);
         let pool = chain.deploy(&[contract::creation_code(), args].concat());
-        Self { chain, pool, systems }
+        Self { chain, form, pool, systems }
     }
 
     /// An ordinary account from a fixed key, funded.
@@ -207,7 +218,8 @@ impl World {
     }
 
     /// The transaction from `from` that proves `slots` with `authorizations` and its own signature, then
-    /// validates and runs `frames`, with the statement files of its leanPCS frames.
+    /// validates and runs `frames`, with the statement files of its leanPCS frames. Aggregated, the bytes
+    /// are the wrapper, which holds the files.
     ///
     /// # Errors
     ///
@@ -232,9 +244,12 @@ impl World {
             max_priority_fee_per_gas: 0,
             blob_hashes: vec![],
         };
-        call.max_fee = call.max_cost(self.chain.base_fee, self.chain.blob_base_fee);
+        call.max_fee = self.form.max_cost(&call, self.chain.base_fee, self.chain.blob_base_fee);
         authorizations.push(from.signer.authorize(&FrameTx.digest(&call))?);
-        Ok(FrameTx.package_with_files(&call, &authorizations)?)
+        Ok(match self.form {
+            Form::Inline => FrameTx.package_with_files(&call, &authorizations)?,
+            Form::Aggregated => (Aggregated.package(&call, &authorizations)?, vec![]),
+        })
     }
 
     /// Submits a packaged transaction. A frame that fails is a failure, with its reason.
@@ -243,11 +258,18 @@ impl World {
     ///
     /// What the chain refused, or the first frame that failed.
     pub fn submit(&mut self, bytes: &[u8], files: &[Vec<u8>]) -> Result<Sent, Failure> {
-        let receipt = self.chain.submit_raw_with(bytes, &[], files)?;
+        let (receipt, length, files) = match self.form {
+            Form::Inline => (self.chain.submit_raw_with(bytes, &[], files)?, bytes.len(), files.to_vec()),
+            Form::Aggregated => {
+                let mut block = self.chain.include(&[(bytes, &[])])?;
+                let files = Wrapper::decode(bytes).map(|w| w.proofs.into_iter().map(|(_, f)| f).collect());
+                (block.receipts.remove(0), block.bytes[0], files.unwrap_or_default())
+            }
+        };
         if let Some((i, f)) = receipt.frames.iter().enumerate().find(|(_, f)| f.status != 1) {
             return Err(Failure(format!("frame {i}: {}", reason(&f.revert))));
         }
-        Ok(Sent { receipt, bytes: bytes.len(), files: files.iter().map(Vec::len).collect() })
+        Ok(Sent { receipt, bytes: length, files: files.iter().map(Vec::len).collect() })
     }
 
     /// Every note the pool has put in its tree: index, note and envelope.
@@ -493,18 +515,32 @@ pub fn send(w: &mut World, p: &Proved, gas: &Account) -> Result<Sent, Failure> {
     w.submit(&bytes, &files)
 }
 
+/// One transaction of the run, for the records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    /// What it did.
+    pub name: String,
+    /// The gas it paid for.
+    pub gas: u64,
+    /// Its length as the block holds it.
+    pub bytes: usize,
+}
+
 /// What the run did.
 #[derive(Debug, Default)]
 pub struct Report {
     /// One line per step.
     pub lines: Vec<String>,
+    /// Each transaction, in order.
+    pub steps: Vec<Step>,
     /// Who found which amounts.
     pub found: Vec<(&'static str, u128)>,
     /// What each holds at the end: in the pool for Bob and Carol, and Carol's withdrawal.
     pub balances: Vec<(&'static str, u128)>,
 }
 
-fn line(r: &mut Report, step: &str, s: &Sent) {
+fn line(r: &mut Report, name: &str, step: &str, s: &Sent) {
+    r.steps.push(Step { name: name.to_owned(), gas: s.receipt.gas_used, bytes: s.bytes });
     let frames: Vec<String> = s.receipt.frames.iter().map(|f| f.gas.to_string()).collect();
     let files: Vec<String> = s.files.iter().map(ToString::to_string).collect();
     r.lines.push(format!(
@@ -526,7 +562,16 @@ fn at(step: &'static str) -> impl Fn(Failure) -> Failure {
 ///
 /// The first step that failed.
 pub fn run(systems: Arc<Systems>) -> Result<Report, Failure> {
-    let mut w = World::new(systems);
+    run_as(systems, Form::Inline)
+}
+
+/// [`run`], with transactions carried as `form` says.
+///
+/// # Errors
+///
+/// The first step that failed.
+pub fn run_as(systems: Arc<Systems>, form: Form) -> Result<Report, Failure> {
+    let mut w = World::with_form(systems, form);
     let mut r = Report::default();
     let alice = w.account(0xa1, 10 * ETH)?;
     let (mut bob, mut carol) = (Person::new("Bob", 0xb0), Person::new("Carol", 0xc0));
@@ -534,7 +579,7 @@ pub fn run(systems: Arc<Systems>) -> Result<Report, Failure> {
     let carol_main = w.account(0xc2, 0)?;
 
     let sent = shield(&mut w, &alice, &bob, ETH).map_err(at("the shield"))?;
-    line(&mut r, "Alice shields 1 ether to Bob", &sent);
+    line(&mut r, "pool/shield", "Alice shields 1 ether to Bob", &sent);
     let first = bob.scan(&w)?;
     r.found.extend(first.iter().map(|o| ("Bob", o.value.amount)));
     let [note] = &first[..] else { return Err("Bob finds one note".into()) };
@@ -547,7 +592,7 @@ pub fn run(systems: Arc<Systems>) -> Result<Report, Failure> {
         [Out::Note(to_carol.0, to_carol.1), Out::Note(to_bob.0, to_bob.1)],
     )?;
     let sent = send(&mut w, &proved, &bob_gas).map_err(at("Bob's transfer"))?;
-    line(&mut r, "Bob pays Carol 0.6, 0.4 back to himself", &sent);
+    line(&mut r, "pool/transfer", "Bob pays Carol 0.6, 0.4 back to himself", &sent);
     r.found.extend(carol.scan(&w)?.iter().map(|o| ("Carol", o.value.amount)));
     r.found.extend(bob.scan(&w)?.iter().map(|o| ("Bob", o.value.amount)));
 
@@ -560,7 +605,7 @@ pub fn run(systems: Arc<Systems>) -> Result<Report, Failure> {
         [Out::Note(change.0, change.1), Out::Withdraw(carol_main.address, mine.value.amount)],
     )?;
     let sent = send(&mut w, &proved, &carol_gas).map_err(at("Carol's withdrawal"))?;
-    line(&mut r, "Carol withdraws 0.6 to an ordinary account", &sent);
+    line(&mut r, "pool/withdraw", "Carol withdraws 0.6 to an ordinary account", &sent);
     r.found.extend(carol.scan(&w)?.iter().map(|o| ("Carol", o.value.amount)));
 
     r.balances = vec![

@@ -10,7 +10,8 @@
 //!
 //! Alice's and Bob's main accounts are ordinary secp256k1 accounts: what is post-quantum here is the
 //! delivery and the stealth accounts, not the accounts the money comes from or goes to.
-use pqkit_carrier::frame::{Call, Frame, FrameTx, Slot};
+pub use pqkit_carrier::frame::Form;
+use pqkit_carrier::frame::{Aggregated, Call, Frame, FrameTx, Slot};
 use pqkit_devchain::{
     Chain, Invalid, Receipt, blob as chain_blob,
     contracts::{ANNOUNCER, REGISTRY},
@@ -67,6 +68,8 @@ impl From<&str> for Failure {
 pub struct World {
     /// The chain.
     pub chain: Chain,
+    /// How transactions reach it. Aggregated, each transaction is a block of its own with its aggregate.
+    pub form: Form,
 }
 
 impl Default for World {
@@ -80,15 +83,21 @@ impl Default for World {
 pub struct Sent {
     /// The receipt.
     pub receipt: Receipt,
-    /// Its encoded length.
+    /// Its encoded length, as the block holds it.
     pub bytes: usize,
 }
 
 impl World {
-    /// A chain with the announcer and the registry.
+    /// A chain with the announcer and the registry, with every proof inline.
     #[must_use]
     pub fn new() -> Self {
-        Self { chain: Chain::with_stealth_contracts(CHAIN_ID) }
+        Self::with_form(Form::Inline)
+    }
+
+    /// [`Self::new`], with transactions carried as `form` says.
+    #[must_use]
+    pub fn with_form(form: Form) -> Self {
+        Self { chain: Chain::with_stealth_contracts(CHAIN_ID), form }
     }
 
     fn call(&self, sender: [u8; 20], slots: Vec<Slot>, frames: Vec<Frame>, blob_hashes: Vec<[u8; 32]>) -> Call {
@@ -102,7 +111,7 @@ impl World {
             max_priority_fee_per_gas: 0,
             blob_hashes,
         };
-        call.max_fee = call.max_cost(self.chain.base_fee, self.chain.blob_base_fee);
+        call.max_fee = self.form.max_cost(&call, self.chain.base_fee, self.chain.blob_base_fee);
         call
     }
 
@@ -121,12 +130,21 @@ impl World {
     ) -> Result<Sent, Failure> {
         let call = self.call(sender, slots, frames, blobs.0);
         let authorizations = authorize(&FrameTx.digest(&call))?;
-        let bytes = FrameTx.package(&call, &authorizations)?;
-        let receipt = self.chain.submit_raw(&bytes, &blobs.1)?;
+        let (receipt, bytes) = match self.form {
+            Form::Inline => {
+                let bytes = FrameTx.package(&call, &authorizations)?;
+                (self.chain.submit_raw(&bytes, &blobs.1)?, bytes.len())
+            }
+            Form::Aggregated => {
+                let wrapper = Aggregated.package(&call, &authorizations)?;
+                let mut block = self.chain.include(&[(&wrapper, &blobs.1)])?;
+                (block.receipts.remove(0), block.bytes[0])
+            }
+        };
         if let Some(i) = receipt.frames.iter().position(|f| f.status != 1) {
             return Err(Failure(format!("frame {i} failed")));
         }
-        Ok(Sent { receipt, bytes: bytes.len() })
+        Ok(Sent { receipt, bytes })
     }
 
     /// Sends from an ordinary account: its proof, its validation, then `frames`.
@@ -303,11 +321,24 @@ pub fn decoys(w: &mut World, scheme_id: u64, n: u8, len: usize) -> Result<(), Fa
     Ok(())
 }
 
+/// One transaction of the run, for the records.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Step {
+    /// What it did.
+    pub name: String,
+    /// The gas it paid for.
+    pub gas: u64,
+    /// Its length as the block holds it.
+    pub bytes: usize,
+}
+
 /// What the run did, line by line, and its figures.
 #[derive(Debug, Default)]
 pub struct Report {
     /// One line per step.
     pub lines: Vec<String>,
+    /// Each transaction reported, in order.
+    pub steps: Vec<Step>,
     /// The payments each receiver found, by how they were delivered.
     pub found: Vec<(&'static str, &'static str)>,
     /// What each receiver swept to its main account, in wei.
@@ -318,10 +349,12 @@ impl Report {
     fn say(&mut self, line: String) {
         self.lines.push(line);
     }
-}
 
-fn gas(s: &Sent) -> String {
-    format!("{} gas, {} bytes", s.receipt.gas_used, s.bytes)
+    /// Records `s` as the step `name`, and says what it cost.
+    fn gas(&mut self, name: &str, s: &Sent) -> String {
+        self.steps.push(Step { name: name.to_owned(), gas: s.receipt.gas_used, bytes: s.bytes });
+        format!("{} gas, {} bytes", s.receipt.gas_used, s.bytes)
+    }
 }
 
 /// Pays `value` to the notification's target and announces it.
@@ -359,7 +392,8 @@ pub fn erc8441(w: &mut World, report: &mut Report) -> Result<(), Failure> {
     let (_, entry) = bob_keys.publish();
     let frames = vec![Frame::call(REGISTRY, 0, 2_000_000, registry::register(hybrid::SCHEME_ID, &entry))];
     let s = w.send_as(bob_main, &bob_signer, frames, (vec![], vec![]))?;
-    report.say(format!("Bob registers his 1,634-byte ERC-8441 meta-address: {}", gas(&s)));
+    let g = report.gas("erc8441/register", &s);
+    report.say(format!("Bob registers his 1,634-byte ERC-8441 meta-address: {g}"));
 
     // Alice reads it without telling the directory whose it is, against the root her node computes.
     let rows = w.registrations();
@@ -386,7 +420,8 @@ pub fn erc8441(w: &mut World, report: &mut Report) -> Result<(), Failure> {
         Ok::<_, Failure>(())
     })?;
     let s = pay_and_announce(w, (alice, &alice_signer), hybrid::SCHEME_ID, &n, ETH)?;
-    report.say(format!("Alice pays 1 ETH to a stealth address and announces it, opening a channel: {}", gas(&s)));
+    let g = report.gas("erc8441/pay", &s);
+    report.say(format!("Alice pays 1 ETH to a stealth address and announces it, opening a channel: {g}"));
 
     // The second payment is a memo on the channel.
     let to = Published { owner: published.owner.clone(), bytes: published.bytes.clone(), keys: () };
@@ -398,11 +433,8 @@ pub fn erc8441(w: &mut World, report: &mut Report) -> Result<(), Failure> {
     })?;
     let s = pay_and_announce(w, (alice, &alice_signer), channel::SCHEME_ID, &n, ETH / 2)?;
     side.included = side.next() - 1;
-    report.say(format!(
-        "Alice pays 0.5 ETH on the channel, with a {}-byte announcement: {}",
-        n.parts.concat().len(),
-        gas(&s)
-    ));
+    let g = report.gas("erc8441/pay-on-channel", &s);
+    report.say(format!("Alice pays 0.5 ETH on the channel, with a {}-byte announcement: {g}", n.parts.concat().len()));
 
     // The third goes in a blob.
     let payment = Payment { viewing: &Hybrid, spending: &row, to: &published, key: &key, terms: &() };
@@ -414,7 +446,8 @@ pub fn erc8441(w: &mut World, report: &mut Report) -> Result<(), Failure> {
         Frame::call(ANNOUNCER, 0, 200_000, announcer::call(hybrid::SCHEME_ID, &named[0]).ok_or("announcement")?),
     ];
     let s = w.send_as(alice, &alice_signer, frames, (vec![hash], vec![blob_bytes]))?;
-    report.say(format!("Alice pays 0.25 ETH with the ciphertext in a blob: {}", gas(&s)));
+    let g = report.gas("erc8441/pay-in-blob", &s);
+    report.say(format!("Alice pays 0.25 ETH with the ciphertext in a blob: {g}"));
 
     // Bob scans the announcements, reading the blob for the one that names it.
     let mut owned = scan_erc8441(w, &bob_keys, &key)?;
@@ -450,7 +483,11 @@ pub fn erc8441(w: &mut World, report: &mut Report) -> Result<(), Failure> {
         let c = claim(w, &row, &root_key, &f.owned)?;
         let s = sweep(w, &row, &root_key, &f.owned, bob_main)?;
         report.found.push(("Bob", f.owned.how));
-        report.say(format!("Bob claims the {} account: {}; sweeps it: {}", f.owned.how, gas(&c), gas(&s)));
+        let (c, s) = (
+            report.gas(&format!("erc8441/claim/{}", f.owned.how), &c),
+            report.gas(&format!("erc8441/sweep/{}", f.owned.how), &s),
+        );
+        report.say(format!("Bob claims the {} account: {c}; sweeps it: {s}", f.owned.how));
     }
     report.swept.push(("Bob", w.chain.balance(bob_main) - before));
     Ok(())
@@ -523,11 +560,11 @@ pub fn agile(w: &mut World, report: &mut Report) -> Result<(), Failure> {
     let commitment = suites::commitment(&list);
     let frames = vec![Frame::call(REGISTRY, 0, 200_000, registry::register(suites::SCHEME_ID, &commitment))];
     let s = w.send_as(carol_main, &carol_signer, frames, (vec![], vec![]))?;
+    let g = report.gas("agile/register", &s);
     report.say(format!(
-        "Carol registers a {}-byte commitment to her {}-byte key list: {}",
+        "Carol registers a {}-byte commitment to her {}-byte key list: {g}",
         commitment.len(),
-        list.len(),
-        gas(&s)
+        list.len()
     ));
     let mut rows = BTreeMap::new();
     rows.insert(directory::key(suites::SCHEME_ID, &carol_main), list.clone());
@@ -549,7 +586,8 @@ pub fn agile(w: &mut World, report: &mut Report) -> Result<(), Failure> {
     let payment = Payment { viewing: &Suites, spending: &row, to: &published, key: &key, terms: &() };
     let n = pay::send(&payment, &mut (), &rules, &mut OsRandom)?.release(|| Ok::<_, Failure>(()))?;
     let s = pay_and_announce(w, (alice, &alice_signer), suites::SCHEME_ID, &n, ETH)?;
-    report.say(format!("Alice pays Carol 1 ETH under the first suite her list offers: {}", gas(&s)));
+    let g = report.gas("agile/pay", &s);
+    report.say(format!("Alice pays Carol 1 ETH under the first suite her list offers: {g}"));
 
     let scan = carol.scan();
     let mut owned = vec![];
@@ -564,7 +602,8 @@ pub fn agile(w: &mut World, report: &mut Report) -> Result<(), Failure> {
         let c = claim(w, &row, &root_key, o)?;
         let s = sweep(w, &row, &root_key, o, carol_main)?;
         report.found.push(("Carol", o.how));
-        report.say(format!("Carol claims her account: {}; sweeps it: {}", gas(&c), gas(&s)));
+        let (c, s) = (report.gas("agile/claim", &c), report.gas("agile/sweep", &s));
+        report.say(format!("Carol claims her account: {c}; sweeps it: {s}"));
     }
     report.swept.push(("Carol", w.chain.balance(carol_main) - before));
     Ok(())
@@ -576,7 +615,16 @@ pub fn agile(w: &mut World, report: &mut Report) -> Result<(), Failure> {
 ///
 /// The first step that failed.
 pub fn run() -> Result<Report, Failure> {
-    let mut w = World::new();
+    run_as(Form::Inline)
+}
+
+/// [`run`], with transactions carried as `form` says.
+///
+/// # Errors
+///
+/// The first step that failed.
+pub fn run_as(form: Form) -> Result<Report, Failure> {
+    let mut w = World::with_form(form);
     let mut report = Report::default();
     erc8441(&mut w, &mut report)?;
     agile(&mut w, &mut report)?;

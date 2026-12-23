@@ -45,6 +45,41 @@ pub const LEANPCS_VERIFIER: Address = short(0x12);
 pub const PCS_GAS: u64 = 5_000;
 /// The cold account access the leanPCS verifier charges for the PIOP contract.
 pub const COLD_ACCOUNT_ACCESS: u64 = 2_600;
+/// The leanPCS draft's `LEANPCS_SCHEME`: a statement's dependency record starts with it.
+pub const LEANPCS_SCHEME: u8 = 0x12;
+/// The leanPCS draft's `PCS_VK_HASH`, which the draft leaves open: zero here.
+pub const PCS_VK_HASH: [u8; 32] = [0; 32];
+/// The verifiers whose proofs a block may strip: leanSPHINCS, the one signature EIP-8288 aggregates.
+pub const STRIPPABLE: [Address; 1] = [LEANSPHINCS_VERIFIER];
+/// What a stripped proof adds beside the frame's gas and the floor: EIP-8288's `dependency_proof_gas` for
+/// one leanSPHINCS dependency.
+pub const STRIPPED_GAS: u64 = 30_000;
+
+/// A 32-byte word holding `a`, as EVM code reads an address.
+#[must_use]
+pub fn address_word(a: &Address) -> [u8; 32] {
+    let mut w = [0; 32];
+    w[12..].copy_from_slice(a);
+    w
+}
+
+/// A stripped proof's dependency record: the verifier as a word, the resolved claim, and the proof's
+/// length as 4 big-endian bytes. EIP-8141's draft asks an aggregate to bind the verifier, the resolved
+/// claim with both length bytes, and the length; it gives no encoding, so this one is the kit's. A
+/// verifier's word cannot equal an EIP-8288 scheme word, whose only non-zero byte is the last.
+#[must_use]
+pub fn stripped_record(verifier: &Address, claim: &[u8], proof_length: u32) -> Vec<u8> {
+    [&address_word(verifier)[..], claim, &proof_length.to_be_bytes()].concat()
+}
+
+/// A leanPCS statement's dependency record, as the leanPCS draft encodes it: `LEANPCS_SCHEME` after 31 zero
+/// bytes, the statement, `PCS_VK_HASH`.
+#[must_use]
+pub fn statement_record(statement: &[u8; 40]) -> Vec<u8> {
+    let mut scheme = [0; 32];
+    scheme[31] = LEANPCS_SCHEME;
+    [&scheme[..], statement, &PCS_VK_HASH].concat()
+}
 
 /// The leanPCS draft's `proof_start(data)`: where the statement starts, if the claim's key is 32, 52 or 60
 /// bytes and the 40 bytes of the statement follow.
@@ -110,6 +145,12 @@ impl Frame {
     #[must_use]
     pub fn send(target: Address, value: u128, gas: u64, data: Vec<u8>) -> Self {
         Self { value, ..Self::new(Mode::Sender, Some(target), gas, data) }
+    }
+
+    /// Whether it is a proof frame carried elided, its proof stripped to the block's aggregate.
+    #[must_use]
+    pub fn elided(&self) -> bool {
+        self.mode == Mode::Proof && self.flags & ELIDED_FLAG != 0
     }
 
     fn rlp(&self) -> Item {
@@ -221,11 +262,33 @@ impl FrameTx {
             .collect()
     }
 
-    /// `PCS_GAS` for each leanPCS proof frame, beside the frames' gas and the floor.
+    /// `PCS_GAS` for each leanPCS proof frame and [`STRIPPED_GAS`] for each elided one, beside the frames'
+    /// gas and the floor.
     #[must_use]
     pub fn dependency_gas(&self) -> u64 {
-        PCS_GAS
-            * self.frames.iter().filter(|f| f.mode == Mode::Proof && f.target == Some(LEANPCS_VERIFIER)).count() as u64
+        let leanpcs = self.frames.iter().filter(|f| f.mode == Mode::Proof && f.target == Some(LEANPCS_VERIFIER));
+        PCS_GAS * leanpcs.count() as u64 + STRIPPED_GAS * self.frames.iter().filter(|f| f.elided()).count() as u64
+    }
+
+    /// What the block's aggregate has to prove for it: a record for each elided proof frame
+    /// ([`stripped_record`]) and for each leanPCS statement ([`statement_record`]), in frame order.
+    #[must_use]
+    pub fn dependencies(&self, sig_hash_40: &[u8; 40]) -> Vec<Vec<u8>> {
+        let mut out = Vec::new();
+        for f in self.frames.iter().filter(|f| f.mode == Mode::Proof) {
+            if f.elided() {
+                let (Some(claim), Some(end)) = (resolve_claim(&f.data, sig_hash_40), claim_length(&f.data)) else {
+                    continue;
+                };
+                let Ok(n) = <[u8; 4]>::try_from(&f.data[end..]) else { continue };
+                out.push(stripped_record(&self.target(f), &claim, u32::from_be_bytes(n)));
+            } else if f.target == Some(LEANPCS_VERIFIER)
+                && let Some(end) = proof_start(&f.data)
+            {
+                out.push(statement_record(f.data[end..end + 40].try_into().expect("40 bytes")));
+            }
+        }
+        out
     }
 
     /// `proves_key(tx, verifier, key)`.
@@ -236,12 +299,28 @@ impl FrameTx {
         self.claims(sig_hash_40).iter().any(|(v, c)| v == verifier && wanted.contains(c))
     }
 
-    /// The checks of "Constraints" that this chain makes.
+    /// The checks of "Constraints" that this chain makes, for a transaction carried whole.
     ///
     /// # Errors
     ///
     /// Which one failed.
     pub fn check(&self) -> Result<(), &'static str> {
+        self.checks(false)
+    }
+
+    /// [`Self::check`], for a transaction in a block whose aggregate proves its stripped proofs. A proof
+    /// frame may then be carried elided, as EIP-8141's draft says an encoding must: as `elide` outputs it,
+    /// `ELIDED_FLAG` set and `data` of length `claim_length(data) + 4`. Only a verifier in [`STRIPPABLE`]
+    /// may lose its proof.
+    ///
+    /// # Errors
+    ///
+    /// Which one failed.
+    pub fn check_stripped(&self) -> Result<(), &'static str> {
+        self.checks(true)
+    }
+
+    fn checks(&self, stripped: bool) -> Result<(), &'static str> {
         if self.frames.is_empty() || self.frames.len() > MAX_FRAMES {
             return Err("frame count");
         }
@@ -259,10 +338,16 @@ impl FrameTx {
                 if i > 0 && self.frames[i - 1].mode != Mode::Proof {
                     return Err("proof frames lead");
                 }
-                if f.flags != 0 || f.state_gas != 0 {
+                if f.elided() && !stripped {
+                    return Err("an elided proof frame outside a block's aggregate");
+                }
+                if (f.flags != 0 && f.flags != ELIDED_FLAG) || f.state_gas != 0 {
                     return Err("proof frame flags");
                 }
-                claim_length(&f.data).ok_or("claim")?;
+                let end = claim_length(&f.data).ok_or("claim")?;
+                if f.elided() && (f.data.len() != end + 4 || !f.target.is_some_and(|t| STRIPPABLE.contains(&t))) {
+                    return Err("elided proof frame");
+                }
                 if f.target == Some(LEANPCS_VERIFIER) {
                     proof_start(&f.data).ok_or("leanPCS proof frame")?;
                 }
@@ -429,8 +514,9 @@ impl FrameTx {
     #[must_use]
     pub fn floor_gas(&self) -> u64 {
         let floor = |f: &Frame| {
-            let native =
-                f.mode == Mode::Proof && [Some(SECP256K1_VERIFIER), Some(LEANSPHINCS_VERIFIER)].contains(&f.target);
+            let native = f.mode == Mode::Proof
+                && !f.elided()
+                && [Some(SECP256K1_VERIFIER), Some(LEANSPHINCS_VERIFIER)].contains(&f.target);
             let proof = if native { f.data.len() - claim_length(&f.data).unwrap_or(f.data.len()) } else { 0 } as u64;
             64 * (f.rlp().encode().len() as u64 - proof) + 48 * proof
         };

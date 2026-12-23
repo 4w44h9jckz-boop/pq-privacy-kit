@@ -2,7 +2,7 @@
 //!
 //! The run proves two transfers on 2^22 rows: run it with `RUSTFLAGS="-C target-cpu=native"` and
 //! `--ignored`, as CI's pool-proofs job does.
-use pqkit_example_pool::{ETH, Systems, run};
+use pqkit_example_pool::{ETH, Form, Systems, run, run_as};
 use std::sync::Arc;
 
 #[test]
@@ -23,6 +23,24 @@ fn a_shield_a_transfer_and_a_withdrawal() {
             ("the pool", 4 * ETH / 10),
         ]
     );
+}
+
+/// The same run with each transaction in a block of its own and its statement files in its wrapper: a
+/// leanPCS frame keeps its statement and transcript in the transaction either way, so nothing changes on
+/// chain.
+#[test]
+#[ignore = "two transfer proofs; run natively with --ignored"]
+fn the_aggregated_form_costs_the_same() {
+    let systems = Arc::new(Systems::new());
+    let inline = run(systems.clone()).unwrap();
+    let aggregated = run_as(systems, Form::Aggregated).unwrap();
+    assert_eq!(aggregated.found, inline.found);
+    assert_eq!(aggregated.balances, inline.balances);
+    for (i, a) in inline.steps.iter().zip(&aggregated.steps) {
+        println!("{:<14} {:>8} gas {:>5} bytes  ->  {:>8} gas {:>5} bytes", i.name, i.gas, i.bytes, a.gas, a.bytes);
+        assert_eq!((&i.name, i.bytes), (&a.name, a.bytes));
+        assert!(i.gas.abs_diff(a.gas) < 1_000, "{i:?} {a:?}");
+    }
 }
 
 #[test]

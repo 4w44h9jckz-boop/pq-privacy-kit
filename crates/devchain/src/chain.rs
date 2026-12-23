@@ -4,8 +4,8 @@ use crate::{
     evm::{self, Block, Call, Frames},
     tx::{
         APPROVE_EXECUTION, APPROVE_PAYMENT, APPROVE_SCOPE_MASK, ATOMIC_BATCH_FLAG, Address, COLD_ACCOUNT_ACCESS,
-        DEFAULT_ACCOUNT, ENTRY_POINT, FrameTx, LEANPCS_VERIFIER, LEANSPHINCS_VERIFIER, Mode, SECP256K1_VERIFIER,
-        address_key, claim_length, proof_start, resolve_claim,
+        DEFAULT_ACCOUNT, ENTRY_POINT, FrameTx, LEANPCS_SCHEME, LEANPCS_VERIFIER, LEANSPHINCS_VERIFIER, Mode,
+        PCS_VK_HASH, SECP256K1_VERIFIER, STRIPPABLE, address_key, claim_length, proof_start, resolve_claim,
     },
     verifiers,
 };
@@ -14,6 +14,7 @@ use revm::{
     primitives::U256,
     state::{AccountInfo, Bytecode},
 };
+use sha3::{Digest, Keccak256};
 use std::{collections::HashMap, sync::Arc};
 
 /// A protocol verifier: its gas, and its check of `claim ‖ proof`. It may run contract code in the
@@ -43,6 +44,54 @@ pub struct Logged {
     pub topics: Vec<[u8; 32]>,
     /// Its data.
     pub data: Vec<u8>,
+}
+
+/// A block's transactions, their receipts, and what its aggregate proved for them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockReceipt {
+    /// The block.
+    pub number: u64,
+    /// Each transaction's receipt, in order.
+    pub receipts: Vec<Receipt>,
+    /// Each transaction's length as the block holds it, its stripped proofs elided.
+    pub bytes: Vec<usize>,
+    /// The dependency records, sorted, each once.
+    pub dependencies: Vec<Vec<u8>>,
+    /// Their digest, for the block's header: Keccak-256 of the records in order. EIP-8288 leaves its
+    /// `DEPS_HASH` open.
+    pub dependencies_hash: [u8; 32],
+}
+
+/// What a sender hands to whoever builds a block: the transaction as the block will hold it, and a proof
+/// for each of its dependencies. This is the content of EIP-8288's wrapper in its mode `0`, one proof per
+/// dependency, and nothing else of the wrapper: `rlp([tx, [[record, proof], ...]])`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Wrapper {
+    /// The transaction.
+    pub tx: FrameTx,
+    /// Each dependency record with its proof: a stripped proof's bytes, or a statement's file.
+    pub proofs: Vec<(Vec<u8>, Vec<u8>)>,
+}
+
+impl Wrapper {
+    /// Reads a wrapper. [`None`] if the bytes are not one.
+    #[must_use]
+    pub fn decode(b: &[u8]) -> Option<Self> {
+        use crate::rlp::Item;
+        let Item::List(top) = crate::rlp::decode(b)? else { return None };
+        let [Item::Bytes(tx), Item::List(proofs)] = top.as_slice() else { return None };
+        let proofs = proofs
+            .iter()
+            .map(|p| match p {
+                Item::List(pair) => match pair.as_slice() {
+                    [Item::Bytes(r), Item::Bytes(p)] => Some((r.clone(), p.clone())),
+                    _ => None,
+                },
+                Item::Bytes(_) => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self { tx: FrameTx::decode(tx)?, proofs })
+    }
 }
 
 /// A frame's receipt.
@@ -304,6 +353,88 @@ impl Chain {
                 return Err(Invalid("a statement is not proven"));
             }
         }
+        let receipt = self.apply(tx, blobs)?;
+        self.block += 1;
+        Ok(receipt)
+    }
+
+    /// Includes a block of the transactions that `wrappers` bring, each with its blobs, in order. The
+    /// block's aggregate is every proof the wrappers carry: each is checked once, and together they must
+    /// prove the block's dependencies and nothing else, as EIP-8288's union check asks. The block holds
+    /// each transaction with its stripped proofs elided, so the aggregate stands in for them. If any
+    /// transaction is invalid, so is the block, and nothing changes.
+    ///
+    /// # Errors
+    ///
+    /// [`Invalid`] with the rule a wrapper, the aggregate or a transaction breaks.
+    pub fn include(&mut self, wrappers: &[(&[u8], &[Vec<u8>])]) -> Result<BlockReceipt, Invalid> {
+        let wrapped = wrappers
+            .iter()
+            .map(|(w, _)| Wrapper::decode(w).ok_or(Invalid("encoding")))
+            .collect::<Result<Vec<_>, _>>()?;
+        let mut needed = Vec::new();
+        for w in &wrapped {
+            w.tx.check_stripped().map_err(Invalid)?;
+            needed.extend(w.tx.dependencies(&w.tx.sig_hash_40().ok_or(Invalid("claim"))?));
+        }
+        let mut proven = Vec::new();
+        for (record, proof) in wrapped.iter().flat_map(|w| &w.proofs) {
+            if !self.proves(record, proof) {
+                return Err(Invalid("a dependency's proof does not verify"));
+            }
+            proven.push(record.clone());
+        }
+        needed.sort();
+        needed.dedup();
+        proven.sort();
+        proven.dedup();
+        if needed.iter().any(|r| proven.binary_search(r).is_err()) {
+            return Err(Invalid("a dependency is not proven"));
+        }
+        if proven.len() != needed.len() {
+            return Err(Invalid("the aggregate proves what no transaction depends on"));
+        }
+        let before = (self.state.clone(), self.logs.len(), self.blobs.clone());
+        let mut receipts = Vec::with_capacity(wrapped.len());
+        for (w, (_, blobs)) in wrapped.iter().zip(wrappers) {
+            match self.apply(&w.tx, blobs) {
+                Ok(r) => receipts.push(r),
+                Err(e) => {
+                    (self.state, self.blobs) = (before.0, before.2);
+                    self.logs.truncate(before.1);
+                    return Err(e);
+                }
+            }
+        }
+        let dependencies_hash = Keccak256::digest(needed.concat()).into();
+        let bytes = wrapped.iter().map(|w| w.tx.encode().len()).collect();
+        let block = BlockReceipt { number: self.block, receipts, bytes, dependencies: needed, dependencies_hash };
+        self.block += 1;
+        Ok(block)
+    }
+
+    /// Whether `proof` proves the dependency `record`: a statement file its statement, or a stripped proof
+    /// its claim, at the length the record gives, by the claim's verifier.
+    fn proves(&self, record: &[u8], proof: &[u8]) -> bool {
+        let (scheme, rest) = record.split_at(32.min(record.len()));
+        let mut leanpcs = [0; 32];
+        leanpcs[31] = LEANPCS_SCHEME;
+        if scheme == leanpcs {
+            let Some(pcs) = self.pcs.as_ref() else { return false };
+            return rest.len() == 72 && rest[40..] == PCS_VK_HASH && pcs(proof).is_some_and(|s| s[..] == rest[..40]);
+        }
+        let Some((claim, length)) = rest.split_last_chunk::<4>() else { return false };
+        let Ok(verifier) = Address::try_from(&scheme[12..]) else { return false };
+        let native = self.native(&verifier);
+        scheme[..12] == [0; 12]
+            && STRIPPABLE.contains(&verifier)
+            && claim_length(claim) == Some(claim.len())
+            && u32::from_be_bytes(*length) as usize == proof.len()
+            && native.is_some_and(|(_, _, verify)| verify(self, &[claim, proof].concat()))
+    }
+
+    /// Runs `tx` in the current block, after its dependencies were proven.
+    fn apply(&mut self, tx: &FrameTx, blobs: &[Vec<u8>]) -> Result<Receipt, Invalid> {
         if tx.chain_id != self.chain_id {
             return Err(Invalid("chain id"));
         }
@@ -358,9 +489,7 @@ impl Chain {
         for (b, h) in blobs.iter().zip(&tx.blob_hashes) {
             self.blobs.insert(*h, (self.block, b.clone()));
         }
-        let receipt = Receipt { hash, block: self.block, payer, frames: receipts, gas_used, fee, logs };
-        self.block += 1;
-        Ok(receipt)
+        Ok(Receipt { hash, block: self.block, payer, frames: receipts, gas_used, fee, logs })
     }
 
     fn native(&self, a: &Address) -> Option<&(Address, u64, Native)> {
@@ -481,6 +610,12 @@ impl Chain {
         let fail = |gas: u64| Err((gas, vec![]));
         let native = self.native(&target).cloned();
         match f.mode {
+            // Its proof is in the block's aggregate, which was checked; the frame's limit must cover the
+            // verification the aggregate stands in for.
+            Mode::Proof if f.elided() => match native {
+                Some((_, gas, _)) if f.gas >= entry + gas => Ok((f.gas, vec![])),
+                _ => fail(f.gas),
+            },
             Mode::Proof if target == LEANPCS_VERIFIER && self.pcs.is_some() => {
                 let end = claim_length(&f.data).expect("checked");
                 let input = [resolve_claim(&f.data, h).expect("checked"), f.data[end..].to_vec()].concat();

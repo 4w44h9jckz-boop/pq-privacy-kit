@@ -26,6 +26,6 @@ pub mod rlp;
 pub mod tx;
 pub mod verifiers;
 
-pub use chain::{Chain, Invalid, Logged, Receipt};
+pub use chain::{BlockReceipt, Chain, Invalid, Logged, Receipt, Wrapper};
 pub use evm::Call;
 pub use tx::{Frame, FrameTx, Mode};
