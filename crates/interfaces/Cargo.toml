@@ -1,0 +1,17 @@
+[package]
+name = "pqkit-interfaces"
+version = "0.0.0"
+description = "Interfaces between the modules of a privacy protocol: viewing, spending, authority, membership, proofs, carriers, keys"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+zeroize = { version = "1", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+sha3 = "0.10"
+
+[lints]
+workspace = true
